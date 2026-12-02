@@ -261,7 +261,8 @@ it from the directory, `-sealoop` when you added it from GitHub.
     settings, of which it uses only `autoCompactWindow`, `modelSettings.<model>.autoCompactWindow`
     and `autoCompactEnabled`, the model, Claude Code's version and the variables
     `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `DISABLE_AUTO_COMPACT` and
-    `DISABLE_COMPACT`; the plan limit history file; where `git` gives no answer, whether Claude Code has the session
+    `DISABLE_COMPACT`; the plan limit history file, and before it the file's version
+    (`$.fs.stat`, from its size and times); where `git` gives no answer, whether Claude Code has the session
     in a git repository and the session's `.git/HEAD` (in a worktree, its `.git` file and the
     `HEAD` file in the folder it names); on a Claude Code older than 2.1.333, which does not tell
     the cache's expiry, until a turn has reported the cache's lifetime, the
@@ -277,7 +278,13 @@ it from the directory, `-sealoop` when you added it from GitHub.
     the plugin's own figures, which the status line and the band read as data. It is not a build,
     start-up, settings or instructions file, and no tool runs it or takes it as settings or
     instructions. The code names the file in the write itself; only its folder comes from
-    `CLAUDE_CONFIG_DIR` or your home folder, as Claude Code's own configuration folder does.
+    `CLAUDE_CONFIG_DIR` or your home folder, as Claude Code's own configuration folder does. On
+    Claude Code 2.1.333 and later the band writes the file only while it stands at the version the
+    band read: when another session wrote it in between, the band reads it again and adds its
+    figures to what is there now (up to three tries), so two desktop sessions measuring at once
+    keep each other's readings. A status line in a terminal writes the file without that check;
+    what it writes before the band's write is kept, what lands at the same instant may not be.
+    Older Claude Code versions write the file plainly, as before.
   - **What it keeps:** the effort, cache counts and lifetime, time of the last response, context
     history, the auto-compact window and git state, in the state Claude Code holds for the mod during the session.
 

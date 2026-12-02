@@ -17,7 +17,7 @@ const BAND = withoutComments(read('src/desktop/band.mjs'));
 
 const DISCLOSED_HOOKS = ['session.end', 'session.measure', 'session.start', 'turn.complete', 'turn.step', 'ui.render'];
 const DISCLOSED_CALLS = [
-  'clock.every', 'clock.now', 'env.get', 'fs.exists', 'fs.read', 'fs.write', 'process.run', 'session.cwd', 'session.id',
+  'clock.every', 'clock.now', 'env.get', 'fs.exists', 'fs.read', 'fs.stat', 'fs.write', 'process.run', 'session.cwd', 'session.id',
   'session.model', 'session.repo', 'session.usage', 'session.version', 'settings.read', 'ui.invalidate', 'ui.resolve',
 ];
 const GIT_COMMAND = ['git', ...GIT_STATUS_ARGS];

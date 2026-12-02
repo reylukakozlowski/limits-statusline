@@ -8,13 +8,15 @@ This file is for working on the plugin itself. How to install and use it is in
 ```bash
 npm test                 # unit and integration tests (node:test)
 npm run test:coverage    # the same with coverage
-npm run test:mod         # the desktop band, run by the engine itself (Claude Code 2.1.299+)
+npm run test:mod         # the desktop band, run by the engine itself (Claude Code 2.1.333+)
 claude plugin validate .  # manifest, hooks module and state contract
 npm run simulate:pace    # the Monte Carlo comparison behind the pace look-backs
 npm run simulate:limit-time  # the same for the ways to tell the time until the week is used up
 ```
 
-`npm run test:mod` needs a `claude` of 2.1.299 or later. When the one on `PATH` is older, run
+`npm run test:mod` needs a `claude` of 2.1.333 or later: the tests of the history file's
+conditional write need an engine that hands `ifVersion` to the test's `fs.write` stub (2.1.319,
+for one, does not, and those two tests fail there). When the one on `PATH` is older, run
 `claude update`; on Windows the desktop app's own copy works too, under
 `%LOCALAPPDATA%\Claude-Data\<app id>\claude-code\<version>\<build>\claude.exe`.
 

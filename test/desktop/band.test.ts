@@ -31,13 +31,37 @@ type Answers = {
   processRun?: ($: any, e: any) => Promise<unknown>, files?: Record<string, string>, folders?: string[], cwd?: string,
   asked?: string[], refuse?: boolean, writeFails?: boolean, usage?: Record<string, unknown>, now?: () => number,
   breakdown?: Record<string, unknown>, settings?: Record<string, unknown>, clock?: 'own' | 'mock',
-  onUsage?: (args: any) => void,
+  onUsage?: (args: any) => void, versioned?: Versioned,
+}
+
+// A file system that answers versions, as Claude Code 2.1.333+ does: `fs.stat` gives each file's
+// version, and a write on a version lands only while the file still stands at it.
+type Versioned = { versions: Record<string, number>, beforeWrite?: (path: string) => void, writes: { ifVersion?: number }[] }
+
+function answerVersions(on: any, files: Record<string, string>, { versions, beforeWrite = () => {}, writes }: Versioned) {
+  on('fs.stat', async ($: any, e: any) => {
+    const path = fileKey(e.path)
+    // A stub that throws is skipped; `deny` makes the call reject, as the engine's ENOENT does.
+    if (!Object.hasOwn(files, path)) return { deny: `fs.stat ${e.path} failed: ENOENT` }
+    return { value: { size: (files[path] ?? '').length, version: versions[path] ?? 1 } }
+  })
+  on('fs.write', async ($: any, e: any) => {
+    const path = fileKey(e.path)
+    writes.push({ ifVersion: e.ifVersion })
+    beforeWrite(path)
+    const current = Object.hasOwn(files, path) ? versions[path] ?? 1 : 0
+    if (e.ifVersion !== undefined && e.ifVersion !== current) return { value: { isSet: false, version: current } }
+    files[path] = e.text
+    versions[path] = current + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: current + 1 } }
+  })
 }
 
 function answerSession(on: any, {
   processRun, files = {}, folders = [], cwd = `${HOME_DIR}/daily-claude`, asked = [], refuse = false, writeFails = false,
-  usage = USAGE, now = () => NOW, breakdown, settings = {}, clock = 'own', onUsage = () => {},
+  usage = USAGE, now = () => NOW, breakdown, settings = {}, clock = 'own', onUsage = () => {}, versioned,
 }: Answers = {}) {
+  if (versioned) answerVersions(on, files, versioned)
   // A breakdown only when one is asked for and the test gives one, as an older engine answers none.
   on('session.usage', async ($: any, e: any) => {
     onUsage(e)
@@ -56,7 +80,7 @@ function answerSession(on: any, {
     asked.push(path)
     return { value: Object.hasOwn(files, path) || folders.includes(path) }
   })
-  on('fs.write', writeFails ? failing : async ($: any, e: any) => {
+  if (!versioned) on('fs.write', writeFails ? failing : async ($: any, e: any) => {
     files[fileKey(e.path)] = e.text
     return { value: undefined }
   })
@@ -414,6 +438,46 @@ test('records the plan figures a measurement reports in the shared history', asy
   expect(history.readings.fiveHour).toEqual([[NOW, 12, NOW + 15_000_000]])
   expect(history.readings.sevenDay).toEqual([[NOW, 39, NOW + 274_200_000]])
   expect(Object.keys(history.sessions)).toEqual(['session-under-test'])
+})
+
+test('writes the shared history on the version it read, and creates it only while it is absent', async ($, on) => {
+  const files: Record<string, string> = {}
+  const versioned: Versioned = { versions: {}, writes: [] }
+  answerSession(on, { files, versioned })
+  on('fs.read', async ($: any, e: any) => ({ value: files[fileKey(e.path)] ?? '' }))
+  await $.session.measure({ context: { tokens: 0, window: 1_000_000, percent: 54 }, rateLimits: USAGE.rateLimits, changed: ['rateLimits'] } as never)
+  expect(versioned.writes).toEqual([{ ifVersion: 0 }])
+  expect(Object.keys(JSON.parse(files[HISTORY_FILE] ?? 'null').sessions)).toEqual(['session-under-test'])
+})
+
+// Another session writes the file between this one's read and its write: the write misses, and
+// the band reads the file again, so the other session's figures stay.
+test('a write another session got in before reads the file again and keeps both sessions', async ($, on) => {
+  // The file as another session's band writes it after its measurement a minute ago.
+  const otherAt = NOW - 60_000
+  const other = JSON.stringify({
+    version: 1,
+    readings: { fiveHour: [[otherAt, 12, NOW + 15_000_000]], sevenDay: [[otherAt, 39, NOW + 274_200_000]] },
+    sessions: { 'other-session': { atMs: otherAt, fiveHour: [12, NOW + 15_000_000], sevenDay: [39, NOW + 274_200_000] } },
+    seenAtMs: { fiveHour: otherAt, sevenDay: otherAt },
+  })
+  const files: Record<string, string> = {}
+  let interfered = false
+  const versioned: Versioned = {
+    versions: {},
+    writes: [],
+    beforeWrite: (path) => {
+      if (interfered) return
+      interfered = true
+      files[path] = other
+      versioned.versions[path] = 7
+    },
+  }
+  answerSession(on, { files, versioned })
+  on('fs.read', async ($: any, e: any) => ({ value: files[fileKey(e.path)] ?? '' }))
+  await $.session.measure({ context: { tokens: 0, window: 1_000_000, percent: 54 }, rateLimits: USAGE.rateLimits, changed: ['rateLimits'] } as never)
+  expect(versioned.writes).toEqual([{ ifVersion: 0 }, { ifVersion: 7 }])
+  expect(Object.keys(JSON.parse(files[HISTORY_FILE] ?? 'null').sessions).sort()).toEqual(['other-session', 'session-under-test'])
 })
 
 // A file read while another session writes it is half a file: replacing it would lose the others' readings.
