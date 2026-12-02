@@ -436,6 +436,17 @@ test('shows how long the cache stays warm after a cached turn, and nothing of it
   await cleared.unmount()
 })
 
+// Claude Code 2.1.333+ reports the cache's expiry itself (SessionPromptCache): it outranks the hour
+// a cached turn would give.
+test('counts the cache down to the expiry Claude Code reports', async ($, on) => {
+  answerSession(on, { usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: NOW + 25 * 60_000, ttl: '1h' } } })
+  const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 990, model: 'm' }
+  await $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 1000, isAborted: false, reason: 'answer', usage } as never)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /cache 99% 25m/ })).toBeDefined()
+  await ui.unmount()
+})
+
 // The session is on a plan within its limits and no variable or setting says otherwise, which
 // would mean an hour: the turn's own cache write, made for five minutes, decides.
 test('the cache countdown runs for the lifetime the turn\'s cache write was made for', async ($, on) => {

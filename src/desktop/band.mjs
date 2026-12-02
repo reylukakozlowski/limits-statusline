@@ -18,7 +18,7 @@ import { cacheTtlFromEngine, observedCacheTtlMs } from './cache-ttl.mjs';
 import { compactFromAnswers, compactFromBreakdown, needsCompactCheck } from './compact-window.mjs';
 import { configFolderFor, unreadableFileWatch, withMeasuredLimits } from './limit-history.mjs';
 import { shouldDraw, supportsTypography } from './policy.mjs';
-import { snapshotFromSession } from './snapshot.mjs';
+import { promptCacheFromEngine, snapshotFromSession } from './snapshot.mjs';
 import {
   afterClear, initialTracker, withCompactWindow, withContext, withEffort, withGit, withModelTime, withTurnUsage,
 } from './tracker.mjs';
@@ -84,8 +84,11 @@ export function registerBand(on, options) {
       $.session.usage(), $.session.model(), $.session.cwd(), read($, tracker), $.clock.now(), hasTypography($),
       loadLimitHistory($),
     ]);
-    // The lifetime the API reported, else the one Claude Code's settings and the plan imply.
-    const cacheTtlMs = observedCacheTtlMs(state) ?? await readCacheTtl($, usage?.rateLimits, nowMs);
+    // Claude Code 2.1.333+ tells when the cache expires; before it, the lifetime the API reported,
+    // else the one Claude Code's settings and the plan imply.
+    const cacheTtlMs = promptCacheFromEngine(usage?.promptCache)
+      ? null
+      : observedCacheTtlMs(state) ?? await readCacheTtl($, usage?.rateLimits, nowMs);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const snapshot = snapshotFromSession({ usage, modelRaw, cwd, tracker: state, nowMs, timeZone, limitHistory, cacheTtlMs });
     const lines = buildLines(snapshot, { columns: e.props.bodyColumns });
