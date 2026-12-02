@@ -28,14 +28,30 @@ const tracker = atom({ plugin: 'limits-statusline', key: 'tracker' }, initialTra
 // Reset countdowns tick in minutes; redraw once a minute even while the session is idle.
 const REDRAW_EVERY_MS = 60_000;
 
+/** The redraw timer (`{ cancel }`) of each session this module draws for. */
+const redrawTimers = new Map();
+
+/** The session's id, or '' where the engine does not tell it: one timer either way. */
+async function sessionIdOf($) {
+  try {
+    return (await $.session.id()) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /** @param {import('claude-code').On} on @param {import('claude-code').PluginOptions} options */
 export function registerBand(on, options) {
   const mode = options?.band;
   const historyFile = unreadableFileWatch();
 
+  // Claude Code 2.1.334 can raise session.start twice for a mod whose plugin finished loading
+  // after the session started: the second start replaces the first one's timer.
   on('session.start', async ($, e, next) => {
     await refreshGit($);
-    $.clock.every(REDRAW_EVERY_MS, () => $.ui.invalidate('ui.render'));
+    const sessionId = await sessionIdOf($);
+    redrawTimers.get(sessionId)?.cancel?.();
+    redrawTimers.set(sessionId, $.clock.every(REDRAW_EVERY_MS, () => $.ui.invalidate('ui.render')));
     return next(e);
   });
 
@@ -72,9 +88,16 @@ export function registerBand(on, options) {
     return next(e);
   });
 
-  // /clear raises session.end with reason 'clear' and no session.start after it.
+  // /clear raises session.end with reason 'clear' and no session.start after it, so the timer
+  // stays; any other end stops it.
   on('session.end', async ($, e, next) => {
-    if (e.reason === 'clear') await update($, tracker, (state) => afterClear(state ?? initialTracker()));
+    if (e.reason === 'clear') {
+      await update($, tracker, (state) => afterClear(state ?? initialTracker()));
+    } else {
+      const sessionId = await sessionIdOf($);
+      redrawTimers.get(sessionId)?.cancel?.();
+      redrawTimers.delete(sessionId);
+    }
     return next(e);
   });
 
