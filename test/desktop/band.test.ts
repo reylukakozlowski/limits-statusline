@@ -1,6 +1,6 @@
 // Runs under `claude plugin test` (Claude Code ≥ 2.1.299): the mod loaded by the engine itself,
 // with the session's figures answered by the test's own hooks, which sit beneath the plugin.
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -30,21 +30,24 @@ const failing = async () => { throw new Error('denied') }
 type Answers = {
   processRun?: ($: any, e: any) => Promise<unknown>, files?: Record<string, string>, folders?: string[], cwd?: string,
   asked?: string[], refuse?: boolean, writeFails?: boolean, usage?: Record<string, unknown>, now?: () => number,
-  breakdown?: Record<string, unknown>, settings?: Record<string, unknown>,
+  breakdown?: Record<string, unknown>, settings?: Record<string, unknown>, clock?: 'own' | 'mock',
+  onUsage?: (args: any) => void,
 }
 
 function answerSession(on: any, {
   processRun, files = {}, folders = [], cwd = `${HOME_DIR}/daily-claude`, asked = [], refuse = false, writeFails = false,
-  usage = USAGE, now = () => NOW, breakdown, settings = {},
+  usage = USAGE, now = () => NOW, breakdown, settings = {}, clock = 'own', onUsage = () => {},
 }: Answers = {}) {
   // A breakdown only when one is asked for and the test gives one, as an older engine answers none.
-  on('session.usage', async ($: any, e: any) => ({
-    value: e?.breakdown && breakdown ? { ...usage, context: { ...(usage.context as object), breakdown } } : usage,
-  }))
+  on('session.usage', async ($: any, e: any) => {
+    onUsage(e)
+    return { value: e?.breakdown && breakdown ? { ...usage, context: { ...(usage.context as object), breakdown } } : usage }
+  })
   on('session.model', async () => ({ value: 'claude-opus-5-5' }))
   on('session.cwd', async () => ({ value: cwd }))
   on('session.id', async () => ({ value: 'session-under-test' }))
-  on('clock.now', async () => ({ value: now() }))
+  // `mock`: the test answers $.clock with mock.clock, timers included.
+  if (clock === 'own') on('clock.now', async () => ({ value: now() }))
   on('session.version', async () => ({ value: { version: '2.1.299' } }))
   on('env.get', refuse ? failing : async ($: any, e: any) => ({ value: e.name === 'USERPROFILE' ? HOME_DIR : undefined }))
   on('settings.read', refuse ? failing : async () => ({ value: settings }))
@@ -156,6 +159,43 @@ test('before any measurement the context is measured against the model window', 
   answerSession(on, { usage: AT_300K, breakdown: { rawMaxTokens: 400_000 } })
   const ui = await mount($, 'desktop')
   expect(await ui.find({ type: 'Text', text: /300k\/1\.0M/ })).toBeDefined()
+  await ui.unmount()
+})
+
+// Claude Code 2.1.334 can raise session.start twice for a mod whose plugin finished loading after
+// the session started (its changelog); the band still redraws once a minute, not twice.
+test('a session start heard twice keeps one redraw a minute', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  let draws = 0
+  answerSession(on, { clock: 'mock', onUsage: (args) => { if (!args?.breakdown) draws += 1 } })
+  on('session.start', () => ({ cwd: `${HOME_DIR}/daily-claude` }))
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  const ui = await mount($, 'desktop')
+  const before = draws
+  await clock.advance(60_000)
+  expect(draws - before).toBe(1)
+  await ui.unmount()
+})
+
+test('a session that ends stops its redraws, and /clear keeps them', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  let draws = 0
+  answerSession(on, { clock: 'mock', onUsage: (args) => { if (!args?.breakdown) draws += 1 } })
+  on('session.start', () => ({ cwd: `${HOME_DIR}/daily-claude` }))
+  on('session.end', async ($: any, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  const ui = await mount($, 'desktop')
+  await $.session.end({ reason: 'clear', sessionId: 'session-under-test', resume: { id: 'session-under-test' } })
+  // The first minute also redraws for the state /clear changed; the next one is the timer's alone.
+  await clock.advance(60_000)
+  const afterClear = draws
+  await clock.advance(60_000)
+  expect(draws - afterClear).toBe(1)
+  await $.session.end({ reason: 'exit', sessionId: 'session-under-test' } as never)
+  const afterEnd = draws
+  await clock.advance(120_000)
+  expect(draws - afterEnd).toBe(0)
   await ui.unmount()
 })
 
