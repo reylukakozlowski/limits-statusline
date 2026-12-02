@@ -28,6 +28,9 @@ const tracker = atom({ plugin: 'limits-statusline', key: 'tracker' }, initialTra
 // Reset countdowns tick in minutes; redraw once a minute even while the session is idle.
 const REDRAW_EVERY_MS = 60_000;
 
+/** Tries at a conditional write of the shared history before the next measurement's turn. */
+const WRITE_ATTEMPTS = 3;
+
 /** The redraw timer (`{ cancel }`) of each session this module draws for. */
 const redrawTimers = new Map();
 
@@ -275,19 +278,43 @@ async function recordMeasuredLimits($, rateLimits, nowMs, historyFile) {
   const configDir = await configFolder($);
   if (configDir === null) return;
   try {
-    const stored = await storedLimitHistory($, configDir);
-    // A file that cannot be read may be one another session is writing: it is left alone until
-    // it has stayed unreadable, so its readings are not replaced by this session's alone.
-    if (stored === null && !historyFile.mayReplace(nowMs)) return;
-    if (stored !== null) historyFile.readable();
-    const history = stored ?? EMPTY_LIMIT_HISTORY;
     const sessionId = await $.session.id();
-    const next = withMeasuredLimits(history, { sessionId, rateLimits, nowMs });
-    // The file's name as fixed text, so that the directory reads which file the mod writes; only
-    // the folder comes from the environment, as Claude Code's own configuration folder does.
-    if (next !== history) await $.fs.write(`${configDir}/limits-statusline/limit-history.json`, serializeLimitHistory(next));
+    // Two bands that read the file at once would each write what they read plus their own
+    // figures, and the later write would drop the earlier one's. A write on the version read
+    // (Claude Code 2.1.333+) lands only while no other session has written since; a miss reads the
+    // file again and adds the figures to what is there now.
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const version = await historyVersion($, limitHistoryPath(configDir));
+      const stored = await storedLimitHistory($, configDir);
+      // A file that cannot be read may be one another session is writing: it is left alone until
+      // it has stayed unreadable, so its readings are not replaced by this session's alone.
+      if (stored === null && !historyFile.mayReplace(nowMs)) return;
+      if (stored !== null) historyFile.readable();
+      const history = stored ?? EMPTY_LIMIT_HISTORY;
+      const next = withMeasuredLimits(history, { sessionId, rateLimits, nowMs });
+      if (next === history) return;
+      const condition = version === null ? [] : [{ ifVersion: version }];
+      // The file's name as fixed text, so that the directory reads which file the mod writes; only
+      // the folder comes from the environment, as Claude Code's own configuration folder does.
+      const written = await $.fs.write(`${configDir}/limits-statusline/limit-history.json`, serializeLimitHistory(next), ...condition);
+      if (written?.isSet !== false) return;
+    }
   } catch {
     // The terminal status line or another session may hold the file for a moment; the next
     // measurement records again.
+  }
+}
+
+/**
+ * The history file's version to write on: 0 while it is absent, null where the engine gives none
+ * (before 2.1.333, or a stat that fails otherwise), and the write is then a plain one.
+ * @returns {Promise<number | null>}
+ */
+async function historyVersion($, file) {
+  try {
+    const { version } = await $.fs.stat(file);
+    return Number.isInteger(version) && version >= 0 ? version : null;
+  } catch (error) {
+    return / failed: ENOENT$/.test(String(error?.message)) ? 0 : null;
   }
 }
