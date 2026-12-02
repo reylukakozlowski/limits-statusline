@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,55 @@ test('run without any config folder still draws the limits, from the session alo
   const argv = ['--data', tempDir(t, 'ls-main-')];
   await run({ stdin: Readable.from([FULL]), stdout: out.stream, env: { NO_COLOR: '1', COLUMNS: '120' }, argv, nowMs: 1_800_000_000_000, home: '', timeZone: 'UTC' });
   assert.equal(out.read().split('\n')[4], '5h  ■■□□□□□□□□□□□□□□ 12% →  72%  ↻ 4h10m 12:10      ↗ 14.4%/h');
+});
+
+// Claude Code 2.1.334 compacts Opus 5.5 near 400K by default, and the status line still reports
+// the fill against the full 1M (https://code.claude.com/docs/en/model-config, read 2026-12-02).
+const CURRENT_SESSION = (tokens) => {
+  const input = JSON.parse(FULL);
+  input.version = '2.1.334';
+  input.context_window = { ...input.context_window, total_input_tokens: tokens, used_percentage: tokens / 10_000 };
+  return JSON.stringify(input);
+};
+
+const contextLineOf = async (input, options) => {
+  const out = sink();
+  await run({ stdin: Readable.from([input]), stdout: out.stream, env: { NO_COLOR: '1', COLUMNS: '120' }, argv: [], nowMs: 1_800_000_000_000, platform: 'linux', ...options });
+  return out.read().split('\n')[2];
+};
+
+test('run measures the context against the 400K auto-compact window of Claude Code 2.1.334', async (t) => {
+  const line = await contextLineOf(CURRENT_SESSION(300_000), { home: tempDir(t, 'ls-home-') });
+  assert.ok(line.startsWith('ctx ■■■■■■■■■■■■□□□□ 75%  300k/400k'), line);
+});
+
+test('run measures the context against the window the user settings save for the model', async (t) => {
+  const home = tempDir(t, 'ls-home-');
+  mkdirSync(join(home, '.claude'));
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 1_000_000 } } }));
+  const line = await contextLineOf(CURRENT_SESSION(300_000), { home });
+  assert.ok(line.startsWith('ctx ■■■■■□□□□□□□□□□□ 30%  300k/1.0M'), line);
+});
+
+test('run measures the context against the variable before any settings file', async (t) => {
+  const home = tempDir(t, 'ls-home-');
+  mkdirSync(join(home, '.claude'));
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ autoCompactWindow: 1_000_000 }));
+  const env = { NO_COLOR: '1', COLUMNS: '120', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
+  const line = await contextLineOf(CURRENT_SESSION(150_000), { home, env });
+  assert.ok(line.startsWith('ctx ■■■■■■■■■■■■□□□□ 75%  150k/200k'), line);
+});
+
+test('run keeps the full window for a session already past the auto-compact window', async (t) => {
+  const line = await contextLineOf(CURRENT_SESSION(450_000), { home: tempDir(t, 'ls-home-') });
+  assert.ok(line.startsWith('ctx ■■■■■■■□□□□□□□□□ 45%  450k/1.0M'), line);
+});
+
+test('main passes the auto-compact variable on to the status line', (t) => {
+  const home = tempDir(t, 'ls-home-');
+  const env = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000', HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, '.claude') };
+  const result = runMain(CURRENT_SESSION(150_000), [], env);
+  assert.ok(result.stdout.split('\n')[2].startsWith('ctx ■■■■■■■■■■■■□□□□ 75%  150k/200k'), result.stdout);
 });
 
 test('main without --data writes no history at all', (t) => {

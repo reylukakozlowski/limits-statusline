@@ -5,14 +5,18 @@ Effective 20 October 2026. This statement covers the Limits Status Line plugin f
 
 Changed 24 November 2026: the plan limit history also keeps when your sessions worked.
 
+Changed 2 December 2026: to measure the context against the auto-compact window, the status line
+reads the settings files that can set it and four more variables, and the desktop band asks
+Claude Code for the window.
+
 Limits Status Line runs entirely on your computer.
 
 ## What it collects and sends
 
 Nothing. It makes no network requests, sends no telemetry or analytics, and shares nothing with
-the author or anyone else. It uses no credentials, tokens or API keys. Your `settings.json` can
-hold some (in `env`, for example), and the plugin reads that file whole in the two places listed
-below, uses only the fields named there, and sends none of it anywhere.
+the author or anyone else. It uses no credentials, tokens or API keys. Your settings files can
+hold some (in `env`, for example), and the plugin reads them whole in the places listed below,
+uses only the fields named there, and sends none of it anywhere.
 
 ## Personal data
 
@@ -50,8 +54,18 @@ All of it stays on your computer, as the next two sections describe.
   used).
 - Your `settings.json` file itself, whole, only when you run `/limits-statusline:setup` (only
   `statusLine` is changed).
-- In the desktop app, on each redraw until a response has reported how long its cache writes
-  last, the settings as Claude Code has them, whole (only `promptCacheTtl` is used) and the
+- For the auto-compact window, in the terminal each time the status line is drawn: the settings
+  files that can set it, whole (the managed `managed-settings.json` and `managed-settings.d/`, the
+  project's `.claude/settings.local.json` and `.claude/settings.json`, and your `settings.json`;
+  only `autoCompactWindow`, `modelSettings.<model>.autoCompactWindow` and `autoCompactEnabled` are
+  used) and the variables `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`,
+  `DISABLE_AUTO_COMPACT` and `DISABLE_COMPACT`. In the desktop app the band asks Claude Code, at
+  most once a minute, for its count of the context, made on your computer, and uses only the
+  window from it; on a Claude Code that does not give it, the band reads the settings as Claude
+  Code has them, whole (only the same three keys are used), the model, Claude Code's version and
+  the same four variables.
+- In the desktop app, on a Claude Code older than 2.1.333, which does not tell the cache's expiry,
+  on each redraw until a response has reported how long its cache writes last, the settings as Claude Code has them, whole (only `promptCacheTtl` is used) and the
   variables `FORCE_PROMPT_CACHING_5M`, `CLAUDE_CODE_PROMPT_CACHE_TTL` and
   `ENABLE_PROMPT_CACHING_1H`, to know how long the prompt cache stays warm; and on every redraw
   `CLAUDE_CONFIG_DIR`, `USERPROFILE` and `HOME`, to find the limit history file.
@@ -65,7 +79,7 @@ Everything stays on your computer, under `~/.claude` (or `CLAUDE_CONFIG_DIR` whe
 | Context fill history: one list of percentages per session | `plugins/data/limits-statusline-<source>/history/` | Pruned after 7 days |
 | Plan limit history: the 5-hour and 7-day usage percentages with their time and reset time, each session's id with the last figures it reported, when each of the two windows was last reported, and when your sessions worked (the start and end of each stretch of work, to five minutes; not what was worked on), shared by the status line and the desktop band | `limits-statusline/limit-history.json` | Whenever a reading is added, readings older than 1 hour (5-hour) or 48 hours (7-day) are pruned except the newest of them, and sessions not seen for 48 hours or beyond the 64 most recent; whenever work is marked, stretches that ended more than 48 hours ago are pruned; the file stays until you delete it |
 | A copy of the plugin's status line code with a fingerprint of that code, and a setup marker with the path of the `settings.json` setup changed | `plugins/data/limits-statusline-<source>/` | Until you uninstall the plugin |
-| The desktop band's figures (effort, cache counts and lifetime, context history, git state with the branch name) | The session state Claude Code holds for the plugin's mod | For the session; the plugin keeps none of it beyond the session |
+| The desktop band's figures (effort, cache counts and lifetime, context history, the auto-compact window, git state with the branch name) | The session state Claude Code holds for the plugin's mod | For the session; the plugin keeps none of it beyond the session |
 | The `statusLine` entry | `settings.json` | Until `/limits-statusline:setup --uninstall` |
 | Your previous status line and an exact copy of the previous `settings.json` | `limits-statusline/` | Until you delete them; `--uninstall` uses the previous status line and removes it |
 

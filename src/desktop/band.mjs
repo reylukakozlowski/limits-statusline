@@ -12,13 +12,15 @@ import { NOT_A_REPO, parseGitStatus } from '../core/git-status.mjs';
 import { buildLines } from '../core/layout.mjs';
 import { EMPTY_LIMIT_HISTORY, readLimitHistory, serializeLimitHistory } from '../core/limit-history.mjs';
 import { limitHistoryPath } from '../core/paths.mjs';
+import { numberOrNull } from '../core/values.mjs';
 import { renderBand } from './band-view.mjs';
 import { cacheTtlFromEngine, observedCacheTtlMs } from './cache-ttl.mjs';
+import { compactFromAnswers, compactFromBreakdown, needsCompactCheck } from './compact-window.mjs';
 import { configFolderFor, unreadableFileWatch, withMeasuredLimits } from './limit-history.mjs';
 import { shouldDraw, supportsTypography } from './policy.mjs';
-import { snapshotFromSession } from './snapshot.mjs';
+import { promptCacheFromEngine, snapshotFromSession } from './snapshot.mjs';
 import {
-  afterClear, initialTracker, withContext, withEffort, withGit, withModelTime, withTurnUsage,
+  afterClear, initialTracker, withCompactWindow, withContext, withEffort, withGit, withModelTime, withTurnUsage,
 } from './tracker.mjs';
 
 const tracker = atom({ plugin: 'limits-statusline', key: 'tracker' }, initialTracker());
@@ -26,14 +28,33 @@ const tracker = atom({ plugin: 'limits-statusline', key: 'tracker' }, initialTra
 // Reset countdowns tick in minutes; redraw once a minute even while the session is idle.
 const REDRAW_EVERY_MS = 60_000;
 
+/** Tries at a conditional write of the shared history before the next measurement's turn. */
+const WRITE_ATTEMPTS = 3;
+
+/** The redraw timer (`{ cancel }`) of each session this module draws for. */
+const redrawTimers = new Map();
+
+/** The session's id, or '' where the engine does not tell it: one timer either way. */
+async function sessionIdOf($) {
+  try {
+    return (await $.session.id()) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /** @param {import('claude-code').On} on @param {import('claude-code').PluginOptions} options */
 export function registerBand(on, options) {
   const mode = options?.band;
   const historyFile = unreadableFileWatch();
 
+  // Claude Code 2.1.334 can raise session.start twice for a mod whose plugin finished loading
+  // after the session started: the second start replaces the first one's timer.
   on('session.start', async ($, e, next) => {
     await refreshGit($);
-    $.clock.every(REDRAW_EVERY_MS, () => $.ui.invalidate('ui.render'));
+    const sessionId = await sessionIdOf($);
+    redrawTimers.get(sessionId)?.cancel?.();
+    redrawTimers.set(sessionId, $.clock.every(REDRAW_EVERY_MS, () => $.ui.invalidate('ui.render')));
     return next(e);
   });
 
@@ -61,6 +82,7 @@ export function registerBand(on, options) {
   // with a response, so the history also gets that the session worked just now.
   on('session.measure', async ($, e, next) => {
     await update($, tracker, (state) => withContext(state ?? initialTracker(), e.context?.percent));
+    if (e.changed?.includes('context')) await refreshCompactWindow($, e.context?.window);
     if (e.changed?.length > 0) {
       const rateLimits = e.changed.includes('rateLimits') ? e.rateLimits : null;
       await recordMeasuredLimits($, rateLimits, await $.clock.now(), historyFile);
@@ -69,9 +91,16 @@ export function registerBand(on, options) {
     return next(e);
   });
 
-  // /clear raises session.end with reason 'clear' and no session.start after it.
+  // /clear raises session.end with reason 'clear' and no session.start after it, so the timer
+  // stays; any other end stops it.
   on('session.end', async ($, e, next) => {
-    if (e.reason === 'clear') await update($, tracker, (state) => afterClear(state ?? initialTracker()));
+    if (e.reason === 'clear') {
+      await update($, tracker, (state) => afterClear(state ?? initialTracker()));
+    } else {
+      const sessionId = await sessionIdOf($);
+      redrawTimers.get(sessionId)?.cancel?.();
+      redrawTimers.delete(sessionId);
+    }
     return next(e);
   });
 
@@ -81,13 +110,54 @@ export function registerBand(on, options) {
       $.session.usage(), $.session.model(), $.session.cwd(), read($, tracker), $.clock.now(), hasTypography($),
       loadLimitHistory($),
     ]);
-    // The lifetime the API reported, else the one Claude Code's settings and the plan imply.
-    const cacheTtlMs = observedCacheTtlMs(state) ?? await readCacheTtl($, usage?.rateLimits, nowMs);
+    // Claude Code 2.1.333+ tells when the cache expires; before it, the lifetime the API reported,
+    // else the one Claude Code's settings and the plan imply.
+    const cacheTtlMs = promptCacheFromEngine(usage?.promptCache)
+      ? null
+      : observedCacheTtlMs(state) ?? await readCacheTtl($, usage?.rateLimits, nowMs);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const snapshot = snapshotFromSession({ usage, modelRaw, cwd, tracker: state, nowMs, timeZone, limitHistory, cacheTtlMs });
     const lines = buildLines(snapshot, { columns: e.props.bodyColumns });
     return renderBand(lines, $.ui.resolve(e), h, { typography });
   });
+}
+
+// The auto-compact window the context line measures against, asked for again at most once a
+// minute or when the model's window changed (desktop/compact-window.mjs).
+async function refreshCompactWindow($, windowTokens) {
+  const modelWindow = numberOrNull(windowTokens);
+  const nowMs = await $.clock.now();
+  if (!needsCompactCheck((await read($, tracker))?.compact, modelWindow, nowMs)) return;
+  const tokens = await readCompactWindow($, modelWindow);
+  await update($, tracker, (state) => withCompactWindow(state ?? initialTracker(), { tokens, modelWindow, checkedAtMs: nowMs }));
+}
+
+/** @returns {Promise<number | null>} null when the engine says nothing that tells it */
+async function readCompactWindow($, modelWindowTokens) {
+  try {
+    // `summary` counts locally and sends no request; an older engine answers without a breakdown.
+    const fromEngine = compactFromBreakdown((await $.session.usage({ breakdown: 'summary' }))?.context?.breakdown);
+    if (fromEngine !== null) return fromEngine;
+  } catch {
+    // An engine that refuses the argument: the settings and the variables tell the window.
+  }
+  try {
+    // Literal names: the engine lists the variables a module reads from its calls.
+    const [settings, version, modelId, windowVariable, percentVariable, autoCompactOff, compactOff] = await Promise.all([
+      $.settings.read(), $.session.version(), $.session.model(),
+      $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'),
+      $.env.get('DISABLE_AUTO_COMPACT'), $.env.get('DISABLE_COMPACT'),
+    ]);
+    const env = {
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: windowVariable,
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: percentVariable,
+      DISABLE_AUTO_COMPACT: autoCompactOff,
+      DISABLE_COMPACT: compactOff,
+    };
+    return compactFromAnswers({ settings, version, modelId, modelWindowTokens, env });
+  } catch {
+    return null;
+  }
 }
 
 async function refreshGit($) {
@@ -208,19 +278,43 @@ async function recordMeasuredLimits($, rateLimits, nowMs, historyFile) {
   const configDir = await configFolder($);
   if (configDir === null) return;
   try {
-    const stored = await storedLimitHistory($, configDir);
-    // A file that cannot be read may be one another session is writing: it is left alone until
-    // it has stayed unreadable, so its readings are not replaced by this session's alone.
-    if (stored === null && !historyFile.mayReplace(nowMs)) return;
-    if (stored !== null) historyFile.readable();
-    const history = stored ?? EMPTY_LIMIT_HISTORY;
     const sessionId = await $.session.id();
-    const next = withMeasuredLimits(history, { sessionId, rateLimits, nowMs });
-    // The file's name as fixed text, so that the directory reads which file the mod writes; only
-    // the folder comes from the environment, as Claude Code's own configuration folder does.
-    if (next !== history) await $.fs.write(`${configDir}/limits-statusline/limit-history.json`, serializeLimitHistory(next));
+    // Two bands that read the file at once would each write what they read plus their own
+    // figures, and the later write would drop the earlier one's. A write on the version read
+    // (Claude Code 2.1.333+) lands only while no other session has written since; a miss reads the
+    // file again and adds the figures to what is there now.
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const version = await historyVersion($, limitHistoryPath(configDir));
+      const stored = await storedLimitHistory($, configDir);
+      // A file that cannot be read may be one another session is writing: it is left alone until
+      // it has stayed unreadable, so its readings are not replaced by this session's alone.
+      if (stored === null && !historyFile.mayReplace(nowMs)) return;
+      if (stored !== null) historyFile.readable();
+      const history = stored ?? EMPTY_LIMIT_HISTORY;
+      const next = withMeasuredLimits(history, { sessionId, rateLimits, nowMs });
+      if (next === history) return;
+      const condition = version === null ? [] : [{ ifVersion: version }];
+      // The file's name as fixed text, so that the directory reads which file the mod writes; only
+      // the folder comes from the environment, as Claude Code's own configuration folder does.
+      const written = await $.fs.write(`${configDir}/limits-statusline/limit-history.json`, serializeLimitHistory(next), ...condition);
+      if (written?.isSet !== false) return;
+    }
   } catch {
     // The terminal status line or another session may hold the file for a moment; the next
     // measurement records again.
+  }
+}
+
+/**
+ * The history file's version to write on: 0 while it is absent, null where the engine gives none
+ * (before 2.1.333, or a stat that fails otherwise), and the write is then a plain one.
+ * @returns {Promise<number | null>}
+ */
+async function historyVersion($, file) {
+  try {
+    const { version } = await $.fs.stat(file);
+    return Number.isInteger(version) && version >= 0 ? version : null;
+  } catch (error) {
+    return / failed: ENOENT$/.test(String(error?.message)) ? 0 : null;
   }
 }

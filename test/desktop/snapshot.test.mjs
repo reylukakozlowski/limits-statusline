@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshotFromSession } from '../../src/desktop/snapshot.mjs';
+import { promptCacheFromEngine, snapshotFromSession } from '../../src/desktop/snapshot.mjs';
 import { initialTracker } from '../../src/desktop/tracker.mjs';
 import { MOCKUP, EMPTY, NOW } from '../fixtures/snapshots.mjs';
 
@@ -102,4 +102,29 @@ test('the model time is zero before any request, and unknown without a tracker o
   assert.equal(snapshotFromSession({ ...SOURCES, tracker: null }).modelTimeMs, null);
   const { modelTimeMs: _dropped, ...older } = TRACKER;
   assert.equal(snapshotFromSession({ ...SOURCES, tracker: older }).modelTimeMs, null);
+});
+
+test('the context is measured against the auto-compact window the band asked for', () => {
+  const usage = { ...USAGE, context: { tokens: 300_000, window: 1_000_000, percent: 30 } };
+  const tracker = { ...TRACKER, compact: { tokens: 400_000, modelWindow: 1_000_000, checkedAtMs: NOW } };
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage, tracker }).context, { usedTokens: 300_000, windowTokens: 400_000, percent: 75 });
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage }).context, { usedTokens: 300_000, windowTokens: 1_000_000, percent: 30 });
+});
+
+// The mods API declarations (SessionPromptCache, Claude Code 2.1.333+, read 2026-12-02): `isWarm`,
+// and `expiresAt` in `$.clock.now()`'s milliseconds, absent when nothing is cached.
+test('the prompt cache Claude Code reports outranks the countdown worked out from the last turn', () => {
+  const usage = { ...USAGE, promptCache: { isWarm: true, expiresAt: NOW + 600_000, ttl: '1h' } };
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage }).promptCache, { warm: true, expiresAtMs: NOW + 600_000 });
+});
+
+test('a cold cache Claude Code reports reads as cold', () => {
+  const usage = { ...USAGE, promptCache: { isWarm: false, ttl: '5m' } };
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage }).promptCache, { warm: false, expiresAtMs: null });
+});
+
+test('promptCacheFromEngine reads only a report with isWarm, and warm only with an expiry', () => {
+  assert.equal(promptCacheFromEngine(undefined), null);
+  assert.equal(promptCacheFromEngine({ warm: true, expiresAt: NOW }), null);
+  assert.equal(promptCacheFromEngine({ isWarm: true }), null);
 });

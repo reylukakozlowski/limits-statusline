@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { limitsFromStatusInput, snapshotFromStatusInput } from '../../src/terminal/snapshot.mjs';
+import { compactSession, limitsFromStatusInput, snapshotFromStatusInput } from '../../src/terminal/snapshot.mjs';
 import { MOCKUP, EMPTY, NOW } from '../fixtures/snapshots.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`../fixtures/status-input.${name}.json`, import.meta.url), 'utf8'));
@@ -113,4 +113,19 @@ test('project falls back to the folder name for Windows and POSIX paths', () => 
   const at = (dir) => snapshotFromStatusInput({ workspace: { current_dir: dir } }, options).project;
   assert.equal(at('C:\\Users\\dev\\daily-claude'), 'daily-claude');
   assert.equal(at('/home/dev/api/'), 'api');
+});
+
+test('the session the auto-compact window depends on: model id, model window, version and project', () => {
+  assert.deepEqual(compactSession(fixture('full')), {
+    modelId: 'claude-opus-5-5', modelWindowTokens: 1_000_000, version: '2.1.299', projectDir: 'C:/Users/dev/daily-claude',
+  });
+  assert.deepEqual(compactSession({}), { modelId: null, modelWindowTokens: null, version: null, projectDir: null });
+});
+
+test('the context is measured against the auto-compact window it is given', () => {
+  const input = { context_window: { total_input_tokens: 200_000, context_window_size: 1_000_000, used_percentage: 20 } };
+  assert.deepEqual(snapshotFromStatusInput(input, { ...options, compactTokens: 400_000 }).context,
+    { usedTokens: 200_000, windowTokens: 400_000, percent: 50 });
+  assert.deepEqual(snapshotFromStatusInput(input, options).context,
+    { usedTokens: 200_000, windowTokens: 1_000_000, percent: 20 });
 });

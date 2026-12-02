@@ -1,6 +1,6 @@
 // Runs under `claude plugin test` (Claude Code ≥ 2.1.299): the mod loaded by the engine itself,
 // with the session's figures answered by the test's own hooks, which sit beneath the plugin.
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -30,26 +30,57 @@ const failing = async () => { throw new Error('denied') }
 type Answers = {
   processRun?: ($: any, e: any) => Promise<unknown>, files?: Record<string, string>, folders?: string[], cwd?: string,
   asked?: string[], refuse?: boolean, writeFails?: boolean, usage?: Record<string, unknown>, now?: () => number,
+  breakdown?: Record<string, unknown>, settings?: Record<string, unknown>, clock?: 'own' | 'mock',
+  onUsage?: (args: any) => void, versioned?: Versioned,
+}
+
+// A file system that answers versions, as Claude Code 2.1.333+ does: `fs.stat` gives each file's
+// version, and a write on a version lands only while the file still stands at it.
+type Versioned = { versions: Record<string, number>, beforeWrite?: (path: string) => void, writes: { ifVersion?: number }[] }
+
+function answerVersions(on: any, files: Record<string, string>, { versions, beforeWrite = () => {}, writes }: Versioned) {
+  on('fs.stat', async ($: any, e: any) => {
+    const path = fileKey(e.path)
+    // A stub that throws is skipped; `deny` makes the call reject, as the engine's ENOENT does.
+    if (!Object.hasOwn(files, path)) return { deny: `fs.stat ${e.path} failed: ENOENT` }
+    return { value: { size: (files[path] ?? '').length, version: versions[path] ?? 1 } }
+  })
+  on('fs.write', async ($: any, e: any) => {
+    const path = fileKey(e.path)
+    writes.push({ ifVersion: e.ifVersion })
+    beforeWrite(path)
+    const current = Object.hasOwn(files, path) ? versions[path] ?? 1 : 0
+    if (e.ifVersion !== undefined && e.ifVersion !== current) return { value: { isSet: false, version: current } }
+    files[path] = e.text
+    versions[path] = current + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: current + 1 } }
+  })
 }
 
 function answerSession(on: any, {
   processRun, files = {}, folders = [], cwd = `${HOME_DIR}/daily-claude`, asked = [], refuse = false, writeFails = false,
-  usage = USAGE, now = () => NOW,
+  usage = USAGE, now = () => NOW, breakdown, settings = {}, clock = 'own', onUsage = () => {}, versioned,
 }: Answers = {}) {
-  on('session.usage', async () => ({ value: usage }))
+  if (versioned) answerVersions(on, files, versioned)
+  // A breakdown only when one is asked for and the test gives one, as an older engine answers none.
+  on('session.usage', async ($: any, e: any) => {
+    onUsage(e)
+    return { value: e?.breakdown && breakdown ? { ...usage, context: { ...(usage.context as object), breakdown } } : usage }
+  })
   on('session.model', async () => ({ value: 'claude-opus-5-5' }))
   on('session.cwd', async () => ({ value: cwd }))
   on('session.id', async () => ({ value: 'session-under-test' }))
-  on('clock.now', async () => ({ value: now() }))
+  // `mock`: the test answers $.clock with mock.clock, timers included.
+  if (clock === 'own') on('clock.now', async () => ({ value: now() }))
   on('session.version', async () => ({ value: { version: '2.1.299' } }))
   on('env.get', refuse ? failing : async ($: any, e: any) => ({ value: e.name === 'USERPROFILE' ? HOME_DIR : undefined }))
-  on('settings.read', refuse ? failing : async () => ({ value: {} }))
+  on('settings.read', refuse ? failing : async () => ({ value: settings }))
   on('fs.exists', refuse ? failing : async ($: any, e: any) => {
     const path = fileKey(e.path)
     asked.push(path)
     return { value: Object.hasOwn(files, path) || folders.includes(path) }
   })
-  on('fs.write', writeFails ? failing : async ($: any, e: any) => {
+  if (!versioned) on('fs.write', writeFails ? failing : async ($: any, e: any) => {
     files[fileKey(e.path)] = e.text
     return { value: undefined }
   })
@@ -124,6 +155,71 @@ test('draws the context history as an SVG line in the monospaced face on desktop
   expect((await ui.find({ type: 'Text', text: /543k/ }))).toBeDefined()
   const row = await ui.find({ type: 'Text', text: /\$20\.33/ })
   expect(row?.props.mono).toBe(true)
+  await ui.unmount()
+})
+
+// Claude Code 2.1.334 compacts a current 1M model near 400K, and its breakdown names that window
+// as `rawMaxTokens` (https://code.claude.com/docs/en/model-config and the mods API declarations).
+const AT_300K = { ...USAGE, context: { tokens: 300_000, window: 1_000_000, percent: 30 } }
+
+test('measures the context against the auto-compact window Claude Code names', async ($, on) => {
+  answerSession(on, { usage: AT_300K, breakdown: { rawMaxTokens: 400_000, autocompactSource: 'model-default' } })
+  await measure($, 30)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /75%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /300k\/400k/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('without a breakdown measures the context against the window the settings set', async ($, on) => {
+  answerSession(on, { usage: AT_300K, settings: { autoCompactWindow: 500_000 } })
+  await measure($, 30)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /300k\/500k/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('before any measurement the context is measured against the model window', async ($, on) => {
+  answerSession(on, { usage: AT_300K, breakdown: { rawMaxTokens: 400_000 } })
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /300k\/1\.0M/ })).toBeDefined()
+  await ui.unmount()
+})
+
+// Claude Code 2.1.334 can raise session.start twice for a mod whose plugin finished loading after
+// the session started (its changelog); the band still redraws once a minute, not twice.
+test('a session start heard twice keeps one redraw a minute', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  let draws = 0
+  answerSession(on, { clock: 'mock', onUsage: (args) => { if (!args?.breakdown) draws += 1 } })
+  on('session.start', () => ({ cwd: `${HOME_DIR}/daily-claude` }))
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  const ui = await mount($, 'desktop')
+  const before = draws
+  await clock.advance(60_000)
+  expect(draws - before).toBe(1)
+  await ui.unmount()
+})
+
+test('a session that ends stops its redraws, and /clear keeps them', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  let draws = 0
+  answerSession(on, { clock: 'mock', onUsage: (args) => { if (!args?.breakdown) draws += 1 } })
+  on('session.start', () => ({ cwd: `${HOME_DIR}/daily-claude` }))
+  on('session.end', async ($: any, e: any) => ({ sessionId: e.sessionId }))
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: `${HOME_DIR}/daily-claude` } as never)
+  const ui = await mount($, 'desktop')
+  await $.session.end({ reason: 'clear', sessionId: 'session-under-test', resume: { id: 'session-under-test' } })
+  // The first minute also redraws for the state /clear changed; the next one is the timer's alone.
+  await clock.advance(60_000)
+  const afterClear = draws
+  await clock.advance(60_000)
+  expect(draws - afterClear).toBe(1)
+  await $.session.end({ reason: 'exit', sessionId: 'session-under-test' } as never)
+  const afterEnd = draws
+  await clock.advance(120_000)
+  expect(draws - afterEnd).toBe(0)
   await ui.unmount()
 })
 
@@ -344,6 +440,46 @@ test('records the plan figures a measurement reports in the shared history', asy
   expect(Object.keys(history.sessions)).toEqual(['session-under-test'])
 })
 
+test('writes the shared history on the version it read, and creates it only while it is absent', async ($, on) => {
+  const files: Record<string, string> = {}
+  const versioned: Versioned = { versions: {}, writes: [] }
+  answerSession(on, { files, versioned })
+  on('fs.read', async ($: any, e: any) => ({ value: files[fileKey(e.path)] ?? '' }))
+  await $.session.measure({ context: { tokens: 0, window: 1_000_000, percent: 54 }, rateLimits: USAGE.rateLimits, changed: ['rateLimits'] } as never)
+  expect(versioned.writes).toEqual([{ ifVersion: 0 }])
+  expect(Object.keys(JSON.parse(files[HISTORY_FILE] ?? 'null').sessions)).toEqual(['session-under-test'])
+})
+
+// Another session writes the file between this one's read and its write: the write misses, and
+// the band reads the file again, so the other session's figures stay.
+test('a write another session got in before reads the file again and keeps both sessions', async ($, on) => {
+  // The file as another session's band writes it after its measurement a minute ago.
+  const otherAt = NOW - 60_000
+  const other = JSON.stringify({
+    version: 1,
+    readings: { fiveHour: [[otherAt, 12, NOW + 15_000_000]], sevenDay: [[otherAt, 39, NOW + 274_200_000]] },
+    sessions: { 'other-session': { atMs: otherAt, fiveHour: [12, NOW + 15_000_000], sevenDay: [39, NOW + 274_200_000] } },
+    seenAtMs: { fiveHour: otherAt, sevenDay: otherAt },
+  })
+  const files: Record<string, string> = {}
+  let interfered = false
+  const versioned: Versioned = {
+    versions: {},
+    writes: [],
+    beforeWrite: (path) => {
+      if (interfered) return
+      interfered = true
+      files[path] = other
+      versioned.versions[path] = 7
+    },
+  }
+  answerSession(on, { files, versioned })
+  on('fs.read', async ($: any, e: any) => ({ value: files[fileKey(e.path)] ?? '' }))
+  await $.session.measure({ context: { tokens: 0, window: 1_000_000, percent: 54 }, rateLimits: USAGE.rateLimits, changed: ['rateLimits'] } as never)
+  expect(versioned.writes).toEqual([{ ifVersion: 0 }, { ifVersion: 7 }])
+  expect(Object.keys(JSON.parse(files[HISTORY_FILE] ?? 'null').sessions).sort()).toEqual(['other-session', 'session-under-test'])
+})
+
 // A file read while another session writes it is half a file: replacing it would lose the others' readings.
 test('a shared history that cannot be read is left as it is, and the band is still drawn', async ($, on) => {
   const files: Record<string, string> = { [HISTORY_FILE]: '{ half a fi' }
@@ -402,6 +538,17 @@ test('shows how long the cache stays warm after a cached turn, and nothing of it
   const cleared = await mount($, 'desktop')
   expect(await cleared.find({ type: 'Text', text: /1h00m/ })).toBeUndefined()
   await cleared.unmount()
+})
+
+// Claude Code 2.1.333+ reports the cache's expiry itself (SessionPromptCache): it outranks the hour
+// a cached turn would give.
+test('counts the cache down to the expiry Claude Code reports', async ($, on) => {
+  answerSession(on, { usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: NOW + 25 * 60_000, ttl: '1h' } } })
+  const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 990, model: 'm' }
+  await $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 1000, isAborted: false, reason: 'answer', usage } as never)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /cache 99% 25m/ })).toBeDefined()
+  await ui.unmount()
 })
 
 // The session is on a plan within its limits and no variable or setting says otherwise, which
