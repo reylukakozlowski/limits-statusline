@@ -12,13 +12,15 @@ import { NOT_A_REPO, parseGitStatus } from '../core/git-status.mjs';
 import { buildLines } from '../core/layout.mjs';
 import { EMPTY_LIMIT_HISTORY, readLimitHistory, serializeLimitHistory } from '../core/limit-history.mjs';
 import { limitHistoryPath } from '../core/paths.mjs';
+import { numberOrNull } from '../core/values.mjs';
 import { renderBand } from './band-view.mjs';
 import { cacheTtlFromEngine, observedCacheTtlMs } from './cache-ttl.mjs';
+import { compactFromAnswers, compactFromBreakdown, needsCompactCheck } from './compact-window.mjs';
 import { configFolderFor, unreadableFileWatch, withMeasuredLimits } from './limit-history.mjs';
 import { shouldDraw, supportsTypography } from './policy.mjs';
 import { snapshotFromSession } from './snapshot.mjs';
 import {
-  afterClear, initialTracker, withContext, withEffort, withGit, withModelTime, withTurnUsage,
+  afterClear, initialTracker, withCompactWindow, withContext, withEffort, withGit, withModelTime, withTurnUsage,
 } from './tracker.mjs';
 
 const tracker = atom({ plugin: 'limits-statusline', key: 'tracker' }, initialTracker());
@@ -61,6 +63,7 @@ export function registerBand(on, options) {
   // with a response, so the history also gets that the session worked just now.
   on('session.measure', async ($, e, next) => {
     await update($, tracker, (state) => withContext(state ?? initialTracker(), e.context?.percent));
+    if (e.changed?.includes('context')) await refreshCompactWindow($, e.context?.window);
     if (e.changed?.length > 0) {
       const rateLimits = e.changed.includes('rateLimits') ? e.rateLimits : null;
       await recordMeasuredLimits($, rateLimits, await $.clock.now(), historyFile);
@@ -88,6 +91,44 @@ export function registerBand(on, options) {
     const lines = buildLines(snapshot, { columns: e.props.bodyColumns });
     return renderBand(lines, $.ui.resolve(e), h, { typography });
   });
+}
+
+// The auto-compact window the context line measures against, asked for again at most once a
+// minute or when the model's window changed (desktop/compact-window.mjs).
+async function refreshCompactWindow($, windowTokens) {
+  const modelWindow = numberOrNull(windowTokens);
+  const nowMs = await $.clock.now();
+  if (!needsCompactCheck((await read($, tracker))?.compact, modelWindow, nowMs)) return;
+  const tokens = await readCompactWindow($, modelWindow);
+  await update($, tracker, (state) => withCompactWindow(state ?? initialTracker(), { tokens, modelWindow, checkedAtMs: nowMs }));
+}
+
+/** @returns {Promise<number | null>} null when the engine says nothing that tells it */
+async function readCompactWindow($, modelWindowTokens) {
+  try {
+    // `summary` counts locally and sends no request; an older engine answers without a breakdown.
+    const fromEngine = compactFromBreakdown((await $.session.usage({ breakdown: 'summary' }))?.context?.breakdown);
+    if (fromEngine !== null) return fromEngine;
+  } catch {
+    // An engine that refuses the argument: the settings and the variables tell the window.
+  }
+  try {
+    // Literal names: the engine lists the variables a module reads from its calls.
+    const [settings, version, modelId, windowVariable, percentVariable, autoCompactOff, compactOff] = await Promise.all([
+      $.settings.read(), $.session.version(), $.session.model(),
+      $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'), $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'),
+      $.env.get('DISABLE_AUTO_COMPACT'), $.env.get('DISABLE_COMPACT'),
+    ]);
+    const env = {
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: windowVariable,
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: percentVariable,
+      DISABLE_AUTO_COMPACT: autoCompactOff,
+      DISABLE_COMPACT: compactOff,
+    };
+    return compactFromAnswers({ settings, version, modelId, modelWindowTokens, env });
+  } catch {
+    return null;
+  }
 }
 
 async function refreshGit($) {

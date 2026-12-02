@@ -85,6 +85,8 @@ export const STATUS_LINE_CONTRACT = Object.freeze([
   // The keys of the context and limit histories (run.mjs).
   field('session_id', 'string'),
   field('transcript_path', 'string'),
+  // Which auto-compact window `auto` means (snapshot.mjs compactSession).
+  field('version', 'string'),
 ]);
 
 // Everything else the page documented on 2026-11-07, which the plugin leaves unread. Only the
@@ -120,7 +122,6 @@ export const UNREAD_FIELDS = Object.freeze([
   'rate_limits.spend_limit.period',
   'session_name',
   'thinking.enabled',
-  'version',
   'vim.mode',
   'workspace.added_dirs',
   'workspace.git_worktree',

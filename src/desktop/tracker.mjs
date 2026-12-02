@@ -1,6 +1,6 @@
 // What the desktop band learns from events, as pure reducers: effort from each main-loop
 // model request, how long every model request took, cache counts, cache lifetime and the time of each main-loop turn, the context
-// fill after each turn, and the last git answer. Subagent traffic is ignored, like the terminal's prompt_cache.
+// fill after each turn, the auto-compact window, and the last git answer. Subagent traffic is ignored, like the terminal's prompt_cache.
 
 import { HISTORY_MAX_POINTS, appendPoint } from '../core/history.mjs';
 import { numberOrNull } from '../core/values.mjs';
@@ -14,17 +14,20 @@ import { numberOrNull } from '../core/values.mjs';
  *   history: number[],
  *   modelTimeMs: number,
  *   git: import('../core/git-status.mjs').GitState | null,
+ *   compact: import('./compact-window.mjs').CompactCheck | null,
  * }} Tracker
  * `cacheTtl`: the lifetime of the main conversation's last cache write, as the API reported it;
  * null until a turn reports one (an engine that does not split cache writes by lifetime never does).
  * `modelTimeMs`: the time the session's model requests took, subagents' included, as the terminal's
  * `cost.total_api_duration_ms` counts the time spent waiting for API responses.
+ * `compact`: the auto-compact window the context is measured against, and when it was asked for.
  */
 
 /** @returns {Tracker} */
 export function initialTracker() {
   return {
     effort: null, cache: { input: 0, creation: 0, read: 0 }, lastTurn: null, cacheTtl: null, history: [], modelTimeMs: 0, git: null,
+    compact: null,
   };
 }
 
@@ -90,12 +93,20 @@ export function withContext(tracker, percent, maxPoints = HISTORY_MAX_POINTS) {
 }
 
 /**
+ * @param {Tracker} tracker
+ * @param {import('./compact-window.mjs').CompactCheck} compact
+ */
+export function withCompactWindow(tracker, compact) {
+  return { ...tracker, compact };
+}
+
+/**
  * After /clear the conversation starts over: its cache counts, last turn, model time and context
- * history go, while the effort setting and the git state still hold.
+ * history go, while the effort setting, the auto-compact window and the git state still hold.
  * @param {Tracker} tracker
  */
 export function afterClear(tracker) {
-  return { ...initialTracker(), effort: tracker.effort, git: tracker.git };
+  return { ...initialTracker(), effort: tracker.effort, git: tracker.git, compact: tracker.compact ?? null };
 }
 
 /** @param {Tracker} tracker @param {import('../core/git-status.mjs').GitState | null} git */

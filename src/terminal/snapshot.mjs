@@ -1,6 +1,7 @@
 // Status-line stdin JSON (https://code.claude.com/docs/en/statusline) → core Snapshot.
 // Every field is optional and type-checked: older Claude Code versions send fewer fields.
 
+import { contextFill } from '../core/compact-window.mjs';
 import { EMPTY_LIMIT_HISTORY } from '../core/limit-history.mjs';
 import { cacheHitRatio } from '../core/metrics.mjs';
 import { prettyModelName } from '../core/model-name.mjs';
@@ -16,13 +17,32 @@ export function workingDirectory(input) {
 }
 
 /**
+ * What the auto-compact window depends on (core/compact-window.mjs): the model, its window,
+ * Claude Code's version, and the project whose settings files apply.
+ * @param {unknown} input parsed stdin JSON
+ */
+export function compactSession(input) {
+  const data = record(input);
+  return {
+    modelId: text(record(data.model).id),
+    modelWindowTokens: number(record(data.context_window).context_window_size),
+    version: text(data.version),
+    projectDir: text(record(data.workspace).project_dir),
+  };
+}
+
+/**
  * @param {unknown} input parsed stdin JSON
  * @param {{ nowMs: number, git: import('../core/git-status.mjs').GitState | null, contextHistory: number[],
- *           timeZone?: string | null, limitHistory?: import('../core/limit-history.mjs').LimitHistory }} extras
- *   `limitHistory`: the shared history, for the pace and for which windows the account has
+ *           timeZone?: string | null, limitHistory?: import('../core/limit-history.mjs').LimitHistory,
+ *           compactTokens?: number | null }} extras
+ *   `limitHistory`: the shared history, for the pace and for which windows the account has;
+ *   `compactTokens`: the auto-compact window the context is measured against, null for the model's
  * @returns {import('../core/layout.mjs').Snapshot}
  */
-export function snapshotFromStatusInput(input, { nowMs, git, contextHistory, timeZone = null, limitHistory = EMPTY_LIMIT_HISTORY }) {
+export function snapshotFromStatusInput(input, {
+  nowMs, git, contextHistory, timeZone = null, limitHistory = EMPTY_LIMIT_HISTORY, compactTokens = null,
+}) {
   const data = record(input);
   const workspace = record(data.workspace);
   const model = record(data.model);
@@ -42,11 +62,11 @@ export function snapshotFromStatusInput(input, { nowMs, git, contextHistory, tim
     effort: text(record(data.effort).level),
     fastMode: typeof data.fast_mode === 'boolean' ? data.fast_mode : null,
     linesChanged: linesChanged(cost),
-    context: {
+    context: contextFill({
       usedTokens: number(context.total_input_tokens),
       windowTokens: number(context.context_window_size),
       percent: number(context.used_percentage),
-    },
+    }, compactTokens),
     contextHistory: Array.isArray(contextHistory) ? contextHistory : [],
     limits: limitsFromStatusInput(data),
     limitHistory: { readings: limitHistory.readings, seenAtMs: limitHistory.seenAtMs, activity: limitHistory.activity ?? [] },

@@ -103,9 +103,13 @@ and the command above restores it as long as the plugin is installed.
    pace, the projection and the colour follow within half an hour. Below 80% projected the line
    is green, from 80% to 100% yellow.
 3. **Keep the context window in view during a long session.** The `ctx` bar shows how full the
-   context window is, with the tokens used and the window size (`543k/1.0M`), and the line next to
-   it shows how it moved. When the bar turns red (above 80%), `/compact` or `/clear` before
-   Claude Code compacts on its own.
+   context is against the auto-compact window, the size at which Claude Code compacts the
+   conversation, with the tokens used and that window (`300k/400k`), and the line next to it shows
+   how it moved. Since Claude Code 2.1.334 a current model with a 1M window compacts near 400K by
+   default ([model configuration](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model)),
+   so a bar against the full 1M would read about 37% when the conversation compacts; this one
+   reads about 92%. When the bar turns red (above 80%), `/compact` or `/clear` before Claude Code
+   compacts on its own.
 4. **Put your old status line back.** Type `/limits-statusline:setup --uninstall`: it restores the
    status line you had before setup, or removes the entry if you had none.
 5. **Choose where the band appears.** Open `/config` (or the plugin's settings in the desktop app)
@@ -123,7 +127,7 @@ and the command above restores it as long as the plugin is installed.
 | `xhigh` | `effort.level` | Reasoning effort of the session (desktop: shown after the first request) |
 | `fast` | `fast_mode` | Shown in yellow while [fast mode](https://code.claude.com/docs/en/fast-mode) is on, which costs more than standard speed (terminal only) |
 | `+156 -23` | `cost.total_lines_added`, `total_lines_removed` | Lines of code added and removed in the session (terminal only) |
-| `ctx 54% 543k/1.0M` | `context_window` | Context window fill; the line shows how it moved during the session |
+| `ctx 75% 300k/400k` | `context_window` | Context fill against the auto-compact window (see below); the line shows how it moved during the session |
 | `7d` / `5h` | `rate_limits` | The weekly (7-day) and 5-hour plan limits: usage now `→` projected at the reset, `↻` time and clock time of the reset, `↗` pace, `⚠` when the limit runs out before the reset (for the week, after how much work). A window the account has not been sent for a week has no line |
 | `usd` | `rate_limits.spend_limit` | Behind a Claude apps gateway: the share of your spend limit used (past 100% once exceeded), your spend and the limit in dollars when the gateway sends them (terminal only), and `↻` the reset of its period. No pace or projection |
 
@@ -163,6 +167,20 @@ The context bar is green below 50%, orange to 80% and red above. The context lin
 its lowest to its highest point, so it shows the shape of the trend; the percentage next to the
 bar is the absolute figure.
 
+**The auto-compact window.** Claude Code sends status lines the context's fill against the model's
+whole window only, so the plugin works out the window the session compacts at the way the
+[model configuration page](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window)
+describes it: the variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` first, then the first settings file
+(managed, the project's `.claude/settings.local.json`, its `.claude/settings.json`, your
+`settings.json`) that sets `autoCompactWindow` for the model under `modelSettings` (which
+`/autocompact` saves) or for every model, and otherwise `auto`: 400K on a current model with a
+native 1M window (the Fable models, Sonnet 5 and later, Haiku 5.5, Opus 4.7 and later) from Claude
+Code 2.1.334, the model's whole window before that, for other models and when
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is set. With auto-compaction off (`autoCompactEnabled: false`,
+`DISABLE_AUTO_COMPACT=1` or `DISABLE_COMPACT=1`) the bar measures against the model's window. In
+the desktop app the band asks Claude Code for the window itself, the one `/context` measures
+against, and works it out as above only on a Claude Code that does not answer.
+
 In the desktop app the cache countdown is worked out from the last response: its cache writes say
 whether they were made for five minutes or for an hour, and the countdown runs that long. Until a
 response has said so, and on Claude Code versions that do not report it, the band assumes what
@@ -194,7 +212,13 @@ it from the directory, `-sealoop` when you added it from GitHub.
   folder (`--no-optional-locks`, so it never takes git's index lock) with a 1-second time limit,
   and keeps a small context history per session, the fill percentages only, in the data folder's
   `history/` (pruned after 7 days). Where git gives no answer, it reads the branch from the
-  repository's `.git/HEAD`, as the band does.
+  repository's `.git/HEAD`, as the band does. To know the auto-compact window, it reads the
+  variables `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`,
+  `DISABLE_AUTO_COMPACT` and `DISABLE_COMPACT`, and the settings files that can set the window
+  (the managed `managed-settings.json` and `managed-settings.d/`, the project's
+  `.claude/settings.local.json` and `.claude/settings.json`, and your `settings.json`), of which it
+  uses only `autoCompactWindow`, `modelSettings.<model>.autoCompactWindow` and
+  `autoCompactEnabled`.
 - **Plan limit history** (status line and desktop band alike): the 5-hour and 7-day percentages
   with their time and reset time, each session's last figures, when each of the two windows
   was last reported, and when your sessions worked (the start and end of each stretch, to five
@@ -229,7 +253,13 @@ it from the directory, `-sealoop` when you added it from GitHub.
     model, working folder, session id and version); from each model request (a `turn.step` hook)
     only the effort level and, from the clock, how long the request took until its response came
     back, handing the request and the response on unchanged without looking at their text; from each finished turn only its token counts, for the cache
-    ratio and the cache's lifetime; the plan limit history file; where `git` gives no answer, whether Claude Code has the session
+    ratio and the cache's lifetime; at most once a minute, the auto-compact window from Claude
+    Code's count of the context (`$.session.usage({ breakdown: 'summary' })`, counted on your
+    computer, of which it uses only the window), and on a Claude Code that does not give it the
+    settings, of which it uses only `autoCompactWindow`, `modelSettings.<model>.autoCompactWindow`
+    and `autoCompactEnabled`, the model, Claude Code's version and the variables
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `DISABLE_AUTO_COMPACT` and
+    `DISABLE_COMPACT`; the plan limit history file; where `git` gives no answer, whether Claude Code has the session
     in a git repository and the session's `.git/HEAD` (in a worktree, its `.git` file and the
     `HEAD` file in the folder it names); until a turn has reported the cache's lifetime, the
     settings, of which it uses only `promptCacheTtl`, and the variables
@@ -246,7 +276,7 @@ it from the directory, `-sealoop` when you added it from GitHub.
     instructions. The code names the file in the write itself; only its folder comes from
     `CLAUDE_CONFIG_DIR` or your home folder, as Claude Code's own configuration folder does.
   - **What it keeps:** the effort, cache counts and lifetime, time of the last response, context
-    history and git state, in the state Claude Code holds for the mod during the session.
+    history, the auto-compact window and git state, in the state Claude Code holds for the mod during the session.
 
 With `CLAUDE_CONFIG_DIR` set, these folders live there instead of `~/.claude`.
 
@@ -273,9 +303,17 @@ With `CLAUDE_CONFIG_DIR` set, these folders live there instead of `~/.claude`.
   as a dash until the next response. Right after installing there is no history yet, so the limit
   lines appear with the session's first response. Behind a Claude apps gateway with a spend limit,
   a `usd` line shows its share, the amounts when the gateway sends them, and the reset.
+- **The `ctx` window is not the one the session compacts at** — in the terminal it is worked out
+  from the variables and the settings files (see [the auto-compact window](#what-the-numbers-mean)),
+  so the plugin cannot see a window set for one launch with `claude --autocompact`, one set by
+  managed settings that come from MDM, the Windows registry or the claude.ai console, or one Claude
+  Code raised for a conversation (a resumed one already past it, or one whose system prompt and
+  tools take more than about 180K). A session already past the window it worked out is measured
+  against the model's whole window. Run `/autocompact` to see the session's window; saving it with
+  `/autocompact <size>` lets the status line read it.
 - **No line for the weekly Fable limit** — Claude Code has a separate weekly limit for Fable
   models (its [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), 2.1.323),
-  but as of 2.1.325 it sends status lines and mods only the 5-hour and 7-day windows and a
+  but as of 2.1.334 it sends status lines and mods only the 5-hour and 7-day windows and a
   gateway's spend limit (the [status line page](https://code.claude.com/docs/en/statusline) lists
   no other), so the plugin cannot show it.
 - **`7d` shows `→ —` and `↗ —` after installing** — the 7-day pace needs 12 hours of readings.

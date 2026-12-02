@@ -7,6 +7,7 @@ export type LimitsTracker = {
   history: number[]
   modelTimeMs: number
   git: { isRepo: boolean; branch: string | null; isDirty: boolean } | null
+  compact: { tokens: number | null; modelWindow: number | null; checkedAtMs: number } | null
 }
 
 declare module 'claude-code' {
