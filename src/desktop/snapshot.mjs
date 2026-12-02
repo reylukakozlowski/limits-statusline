@@ -1,5 +1,6 @@
 // Mods API answers ($.session.usage(), model(), cwd()) plus the tracker → core Snapshot.
 
+import { contextFill } from '../core/compact-window.mjs';
 import { EMPTY_LIMIT_HISTORY } from '../core/limit-history.mjs';
 import { cacheHitRatio } from '../core/metrics.mjs';
 import { prettyModelName } from '../core/model-name.mjs';
@@ -43,11 +44,12 @@ export function snapshotFromSession({
     // Claude Code's own.
     fastMode: null,
     linesChanged: null,
-    context: {
+    // Against the auto-compact window the band asked for (band.mjs), the model's until then.
+    context: contextFill({
       usedTokens: numberOrNull(context.tokens),
       windowTokens: numberOrNull(context.window),
       percent: numberOrNull(context.percent),
-    },
+    }, numberOrNull(state.compact?.tokens)),
     contextHistory: [...state.history],
     limits: limitsFromRateLimits(figures.rateLimits, nowMs),
     limitHistory: { readings: limitHistory.readings, seenAtMs: limitHistory.seenAtMs, activity: limitHistory.activity ?? [] },

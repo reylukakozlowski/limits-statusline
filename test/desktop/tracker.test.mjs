@@ -1,24 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  afterClear, initialTracker, withContext, withEffort, withGit, withModelTime, withTurnUsage,
+  afterClear, initialTracker, withCompactWindow, withContext, withEffort, withGit, withModelTime, withTurnUsage,
 } from '../../src/desktop/tracker.mjs';
+
+const compact = { tokens: 400_000, modelWindow: 1_000_000, checkedAtMs: 5 };
 
 test('afterClear starts the conversation figures over and keeps what still holds', () => {
   const git = { isRepo: true, branch: 'develop', isDirty: false };
   const busy = {
     effort: 'xhigh', cache: { input: 5, creation: 1, read: 90 }, lastTurn: { atMs: 5, isCached: true }, cacheTtl: '1h', history: [10, 20],
-    modelTimeMs: 42_000, git,
+    modelTimeMs: 42_000, git, compact,
   };
   assert.deepEqual(afterClear(busy), {
-    effort: 'xhigh', cache: { input: 0, creation: 0, read: 0 }, lastTurn: null, cacheTtl: null, history: [], modelTimeMs: 0, git,
+    effort: 'xhigh', cache: { input: 0, creation: 0, read: 0 }, lastTurn: null, cacheTtl: null, history: [], modelTimeMs: 0, git, compact,
   });
 });
 
 test('initialTracker knows nothing yet', () => {
   assert.deepEqual(initialTracker(), {
     effort: null, cache: { input: 0, creation: 0, read: 0 }, lastTurn: null, cacheTtl: null, history: [], modelTimeMs: 0, git: null,
+    compact: null,
   });
+});
+
+test('withCompactWindow records the window and when it was asked for', () => {
+  assert.deepEqual(withCompactWindow(initialTracker(), compact).compact, compact);
 });
 
 test('withEffort records the main loop effort and ignores subagent steps', () => {

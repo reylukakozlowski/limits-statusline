@@ -30,20 +30,24 @@ const failing = async () => { throw new Error('denied') }
 type Answers = {
   processRun?: ($: any, e: any) => Promise<unknown>, files?: Record<string, string>, folders?: string[], cwd?: string,
   asked?: string[], refuse?: boolean, writeFails?: boolean, usage?: Record<string, unknown>, now?: () => number,
+  breakdown?: Record<string, unknown>, settings?: Record<string, unknown>,
 }
 
 function answerSession(on: any, {
   processRun, files = {}, folders = [], cwd = `${HOME_DIR}/daily-claude`, asked = [], refuse = false, writeFails = false,
-  usage = USAGE, now = () => NOW,
+  usage = USAGE, now = () => NOW, breakdown, settings = {},
 }: Answers = {}) {
-  on('session.usage', async () => ({ value: usage }))
+  // A breakdown only when one is asked for and the test gives one, as an older engine answers none.
+  on('session.usage', async ($: any, e: any) => ({
+    value: e?.breakdown && breakdown ? { ...usage, context: { ...(usage.context as object), breakdown } } : usage,
+  }))
   on('session.model', async () => ({ value: 'claude-opus-5-5' }))
   on('session.cwd', async () => ({ value: cwd }))
   on('session.id', async () => ({ value: 'session-under-test' }))
   on('clock.now', async () => ({ value: now() }))
   on('session.version', async () => ({ value: { version: '2.1.299' } }))
   on('env.get', refuse ? failing : async ($: any, e: any) => ({ value: e.name === 'USERPROFILE' ? HOME_DIR : undefined }))
-  on('settings.read', refuse ? failing : async () => ({ value: {} }))
+  on('settings.read', refuse ? failing : async () => ({ value: settings }))
   on('fs.exists', refuse ? failing : async ($: any, e: any) => {
     const path = fileKey(e.path)
     asked.push(path)
@@ -124,6 +128,34 @@ test('draws the context history as an SVG line in the monospaced face on desktop
   expect((await ui.find({ type: 'Text', text: /543k/ }))).toBeDefined()
   const row = await ui.find({ type: 'Text', text: /\$20\.33/ })
   expect(row?.props.mono).toBe(true)
+  await ui.unmount()
+})
+
+// Claude Code 2.1.334 compacts a current 1M model near 400K, and its breakdown names that window
+// as `rawMaxTokens` (https://code.claude.com/docs/en/model-config and the mods API declarations).
+const AT_300K = { ...USAGE, context: { tokens: 300_000, window: 1_000_000, percent: 30 } }
+
+test('measures the context against the auto-compact window Claude Code names', async ($, on) => {
+  answerSession(on, { usage: AT_300K, breakdown: { rawMaxTokens: 400_000, autocompactSource: 'model-default' } })
+  await measure($, 30)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /75%/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /300k\/400k/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('without a breakdown measures the context against the window the settings set', async ($, on) => {
+  answerSession(on, { usage: AT_300K, settings: { autoCompactWindow: 500_000 } })
+  await measure($, 30)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /300k\/500k/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('before any measurement the context is measured against the model window', async ($, on) => {
+  answerSession(on, { usage: AT_300K, breakdown: { rawMaxTokens: 400_000 } })
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ type: 'Text', text: /300k\/1\.0M/ })).toBeDefined()
   await ui.unmount()
 })
 

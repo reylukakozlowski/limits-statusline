@@ -103,3 +103,10 @@ test('the model time is zero before any request, and unknown without a tracker o
   const { modelTimeMs: _dropped, ...older } = TRACKER;
   assert.equal(snapshotFromSession({ ...SOURCES, tracker: older }).modelTimeMs, null);
 });
+
+test('the context is measured against the auto-compact window the band asked for', () => {
+  const usage = { ...USAGE, context: { tokens: 300_000, window: 1_000_000, percent: 30 } };
+  const tracker = { ...TRACKER, compact: { tokens: 400_000, modelWindow: 1_000_000, checkedAtMs: NOW } };
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage, tracker }).context, { usedTokens: 300_000, windowTokens: 400_000, percent: 75 });
+  assert.deepEqual(snapshotFromSession({ ...SOURCES, usage }).context, { usedTokens: 300_000, windowTokens: 1_000_000, percent: 30 });
+});

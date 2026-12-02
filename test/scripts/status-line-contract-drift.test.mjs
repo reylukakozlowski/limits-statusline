@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { STATUS_LINE_CONTRACT } from '../../scripts/lib/status-line-contract.mjs';
-import { limitsFromStatusInput, snapshotFromStatusInput, workingDirectory } from '../../src/terminal/snapshot.mjs';
+import {
+  compactSession, limitsFromStatusInput, snapshotFromStatusInput, workingDirectory,
+} from '../../src/terminal/snapshot.mjs';
 
 const FULL = JSON.parse(readFileSync(new URL('../fixtures/status-input.full.json', import.meta.url), 'utf8'));
 const RUN = readFileSync(new URL('../../src/terminal/run.mjs', import.meta.url), 'utf8');
@@ -50,6 +52,7 @@ const snapshotFields = () => {
     snapshotFromStatusInput(input, EXTRAS);
     limitsFromStatusInput(input);
     workingDirectory(input);
+    compactSession(input);
   };
   return [...new Set([...touchedFields({}, read), ...touchedFields(FULL, read)])].sort();
 };
