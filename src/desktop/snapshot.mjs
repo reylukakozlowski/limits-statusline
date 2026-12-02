@@ -15,7 +15,8 @@ import { initialTracker } from './tracker.mjs';
  *   tracker: import('./tracker.mjs').Tracker | null, nowMs: number, timeZone?: string | null,
  *   limitHistory?: import('../core/limit-history.mjs').LimitHistory, cacheTtlMs?: number | null,
  * }} sources `limitHistory`: the shared history, for the pace and for which windows the account has;
- *   `cacheTtlMs`: the main conversation's cache lifetime, null when unknown
+ *   `cacheTtlMs`: the main conversation's cache lifetime, null when unknown, for an engine whose
+ *   usage has no `promptCache`
  * @returns {import('../core/layout.mjs').Snapshot}
  */
 export function snapshotFromSession({
@@ -38,7 +39,8 @@ export function snapshotFromSession({
       cacheCreationTokens: state.cache.creation,
       cacheReadTokens: state.cache.read,
     }),
-    promptCache: Number.isFinite(cacheTtlMs) ? promptCacheAfter(state.lastTurn ?? null, cacheTtlMs) : null,
+    promptCache: promptCacheFromEngine(figures.promptCache)
+      ?? (Number.isFinite(cacheTtlMs) ? promptCacheAfter(state.lastTurn ?? null, cacheTtlMs) : null),
     effort: state.effort ?? null,
     // The mods API reports neither fast mode nor a count of changed lines; the terminal gets
     // Claude Code's own.
@@ -55,6 +57,23 @@ export function snapshotFromSession({
     limitHistory: { readings: limitHistory.readings, seenAtMs: limitHistory.seenAtMs, activity: limitHistory.activity ?? [] },
     spendLimit: spendLimitFromRateLimits(figures.rateLimits, nowMs),
   };
+}
+
+/**
+ * The main conversation's prompt cache as Claude Code 2.1.333+ reports it (`isWarm`, and
+ * `expiresAt` in `$.clock.now()`'s milliseconds while something is cached), the same figures the
+ * terminal's `prompt_cache` has. Null from an engine that does not report it, which leaves the band
+ * to work the countdown out from the last turn.
+ * @param {unknown} promptCache `promptCache` of `$.session.usage()`
+ * @returns {import('../core/prompt-cache.mjs').PromptCache | null}
+ */
+export function promptCacheFromEngine(promptCache) {
+  const { isWarm, expiresAt } = recordOf(promptCache);
+  if (typeof isWarm !== 'boolean') return null;
+  if (!isWarm) return { warm: false, expiresAtMs: null };
+  const expiresAtMs = numberOrNull(expiresAt);
+  // Warm says the expiry is ahead; a report without it says nothing usable.
+  return expiresAtMs === null ? null : { warm: true, expiresAtMs };
 }
 
 /**

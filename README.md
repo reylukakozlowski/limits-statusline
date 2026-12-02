@@ -181,7 +181,9 @@ Code 2.1.334, the model's whole window before that, for other models and when
 the desktop app the band asks Claude Code for the window itself, the one `/context` measures
 against, and works it out as above only on a Claude Code that does not answer.
 
-In the desktop app the cache countdown is worked out from the last response: its cache writes say
+In the desktop app Claude Code 2.1.333 and later tell the band when the prompt cache expires, and
+the countdown runs to that time, as in the terminal. On older versions the countdown is worked
+out from the last response: its cache writes say
 whether they were made for five minutes or for an hour, and the countdown runs that long. Until a
 response has said so, and on Claude Code versions that do not report it, the band assumes what
 Claude Code documents: an hour on a plan within its limits and five minutes otherwise, unless
@@ -261,7 +263,8 @@ it from the directory, `-sealoop` when you added it from GitHub.
     `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `DISABLE_AUTO_COMPACT` and
     `DISABLE_COMPACT`; the plan limit history file; where `git` gives no answer, whether Claude Code has the session
     in a git repository and the session's `.git/HEAD` (in a worktree, its `.git` file and the
-    `HEAD` file in the folder it names); until a turn has reported the cache's lifetime, the
+    `HEAD` file in the folder it names); on a Claude Code older than 2.1.333, which does not tell
+    the cache's expiry, until a turn has reported the cache's lifetime, the
     settings, of which it uses only `promptCacheTtl`, and the variables
     `FORCE_PROMPT_CACHING_5M`, `CLAUDE_CODE_PROMPT_CACHE_TTL` and `ENABLE_PROMPT_CACHING_1H`, to
     know how long the prompt cache stays warm; and `CLAUDE_CONFIG_DIR`, `USERPROFILE` and `HOME`,

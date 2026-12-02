@@ -64,8 +64,8 @@ All of it stays on your computer, as the next two sections describe.
   window from it; on a Claude Code that does not give it, the band reads the settings as Claude
   Code has them, whole (only the same three keys are used), the model, Claude Code's version and
   the same four variables.
-- In the desktop app, on each redraw until a response has reported how long its cache writes
-  last, the settings as Claude Code has them, whole (only `promptCacheTtl` is used) and the
+- In the desktop app, on a Claude Code older than 2.1.333, which does not tell the cache's expiry,
+  on each redraw until a response has reported how long its cache writes last, the settings as Claude Code has them, whole (only `promptCacheTtl` is used) and the
   variables `FORCE_PROMPT_CACHING_5M`, `CLAUDE_CODE_PROMPT_CACHE_TTL` and
   `ENABLE_PROMPT_CACHING_1H`, to know how long the prompt cache stays warm; and on every redraw
   `CLAUDE_CONFIG_DIR`, `USERPROFILE` and `HOME`, to find the limit history file.
