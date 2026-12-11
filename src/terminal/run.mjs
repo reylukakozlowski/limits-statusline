@@ -66,7 +66,8 @@ function render(input, { env, argv, nowMs, spawn, color, home, timeZone, platfor
 }
 
 // The status line is not told the auto-compact window: the variables Claude Code passes on and
-// the settings files say which one the session has.
+// the settings files say which one the session has. From Claude Code 2.1.336 the fill it reports
+// tells whether that is the window Claude Code compacts at (core/compact-window.mjs).
 function compactWindowOf(input, { env, home, platform }) {
   const { modelId, modelWindowTokens, version, projectDir } = compactSession(input);
   const settings = readSettingsFiles({ configDir: claudeConfigDir(env.CLAUDE_CONFIG_DIR, home), projectDir, platform });

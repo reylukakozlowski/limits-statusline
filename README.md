@@ -167,8 +167,8 @@ The context bar is green below 50%, orange to 80% and red above. The context lin
 its lowest to its highest point, so it shows the shape of the trend; the percentage next to the
 bar is the absolute figure.
 
-**The auto-compact window.** Claude Code sends status lines the context's fill against the model's
-whole window only, so the plugin works out the window the session compacts at the way the
+**The auto-compact window.** Claude Code does not tell status lines the window the session
+compacts at, so the plugin works it out the way the
 [model configuration page](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window)
 describes it: the variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` first, then the first settings file
 (managed, the project's `.claude/settings.local.json`, its `.claude/settings.json`, your
@@ -177,9 +177,14 @@ describes it: the variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW` first, then the fir
 native 1M window (the Fable models, Sonnet 5 and later, Haiku 5.5, Opus 4.7 and later) from Claude
 Code 2.1.334, the model's whole window before that, for other models and when
 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is set. With auto-compaction off (`autoCompactEnabled: false`,
-`DISABLE_AUTO_COMPACT=1` or `DISABLE_COMPACT=1`) the bar measures against the model's window. In
-the desktop app the band asks Claude Code for the window itself, the one `/context` measures
-against, and works it out as above only on a Claude Code that does not answer.
+`DISABLE_AUTO_COMPACT=1` or `DISABLE_COMPACT=1`) the bar measures against the model's window.
+From Claude Code 2.1.336 the percentage it sends status lines counts against the window it
+compacts at, as a whole number ([context window fields](https://code.claude.com/docs/en/statusline#context-window-fields);
+before 2.1.336 it counted against the model's window), so in the terminal that percentage has the
+last word: the window worked out stays while it gives the same whole percentage, and otherwise the
+bar shows Claude Code's percentage with the window it points to. In the desktop app the band asks
+Claude Code for the window itself, the one `/context` measures against, and works it out as above
+only on a Claude Code that does not answer.
 
 In the desktop app Claude Code 2.1.333 and later tell the band when the prompt cache expires, and
 the countdown runs to that time, as in the terminal. On older versions the countdown is worked
@@ -313,14 +318,18 @@ With `CLAUDE_CONFIG_DIR` set, these folders live there instead of `~/.claude`.
   as a dash until the next response. Right after installing there is no history yet, so the limit
   lines appear with the session's first response. Behind a Claude apps gateway with a spend limit,
   a `usd` line shows its share, the amounts when the gateway sends them, and the reset.
-- **The `ctx` window is not the one the session compacts at** — in the terminal it is worked out
-  from the variables and the settings files (see [the auto-compact window](#what-the-numbers-mean)),
-  so the plugin cannot see a window set for one launch with `claude --autocompact`, one set by
-  managed settings that come from MDM, the Windows registry or the claude.ai console, or one Claude
-  Code raised for a conversation (a resumed one already past it, or one whose system prompt and
-  tools take more than about 180K). A session already past the window it worked out is measured
-  against the model's whole window. Run `/autocompact` to see the session's window; saving it with
-  `/autocompact <size>` lets the status line read it.
+- **Before Claude Code 2.1.336 the `ctx` window may not be the one the session compacts at** — in
+  the terminal it is worked out from the variables and the settings files (see
+  [the auto-compact window](#what-the-numbers-mean)), so the plugin cannot see a window set for one
+  launch with `claude --autocompact`, one set by managed settings that come from MDM, the Windows
+  registry or the claude.ai console, or one Claude Code raised for a conversation (a resumed one
+  already past it, or one whose system prompt and tools take more than about 180K). A session
+  already past the window it worked out is measured against the model's whole window. Run
+  `/autocompact` to see the session's window; saving it with `/autocompact <size>` lets the status
+  line read it. From 2.1.336 the bar follows the percentage Claude Code sends, but when the window
+  differs from the one worked out, the window shown comes from that whole percentage: at a low fill
+  it is approximate (21K sent as 4% reads as `525k` of a 500K window) and it sharpens as the context
+  fills.
 - **No line for the weekly Fable limit** — Claude Code has a separate weekly limit for Fable
   models (its [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), 2.1.323),
   but as of 2.1.334 it sends status lines and mods only the 5-hour and 7-day windows and a

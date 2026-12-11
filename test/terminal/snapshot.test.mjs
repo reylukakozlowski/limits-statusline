@@ -129,3 +129,11 @@ test('the context is measured against the auto-compact window it is given', () =
   assert.deepEqual(snapshotFromStatusInput(input, options).context,
     { usedTokens: 200_000, windowTokens: 1_000_000, percent: 20 });
 });
+
+// From 2.1.336 `used_percentage` counts against the auto-compact window
+// (https://code.claude.com/docs/en/statusline, context window fields, read 2026-12-11).
+test('from Claude Code 2.1.336 the context follows the window its reported percentage counts against', () => {
+  const input = { version: '2.1.336', context_window: { total_input_tokens: 200_000, context_window_size: 1_000_000, used_percentage: 20 } };
+  assert.deepEqual(snapshotFromStatusInput(input, { ...options, compactTokens: 400_000 }).context,
+    { usedTokens: 200_000, windowTokens: 1_000_000, percent: 20 });
+});

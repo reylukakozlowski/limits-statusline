@@ -77,8 +77,9 @@ test('run without any config folder still draws the limits, from the session alo
   assert.equal(out.read().split('\n')[4], '5h  ■■□□□□□□□□□□□□□□ 12% →  72%  ↻ 4h10m 12:10      ↗ 14.4%/h');
 });
 
-// Claude Code 2.1.334 compacts Opus 5.5 near 400K by default, and the status line still reports
-// the fill against the full 1M (https://code.claude.com/docs/en/model-config, read 2026-12-02).
+// Claude Code 2.1.334 compacts Opus 5.5 near 400K by default, and before 2.1.336 the status line
+// reports the fill against the full 1M (https://code.claude.com/docs/en/model-config, read
+// 2026-12-02; https://code.claude.com/docs/en/statusline, read 2026-12-11).
 const CURRENT_SESSION = (tokens) => {
   const input = JSON.parse(FULL);
   input.version = '2.1.334';
@@ -117,6 +118,27 @@ test('run measures the context against the variable before any settings file', a
 test('run keeps the full window for a session already past the auto-compact window', async (t) => {
   const line = await contextLineOf(CURRENT_SESSION(450_000), { home: tempDir(t, 'ls-home-') });
   assert.ok(line.startsWith('ctx ■■■■■■■□□□□□□□□□ 45%  450k/1.0M'), line);
+});
+
+// From 2.1.336 Claude Code sends the fill against the auto-compact window, as a whole percentage
+// (https://code.claude.com/docs/en/statusline, context window fields, read 2026-12-11).
+const SHARE_SESSION = (tokens, percent) => {
+  const input = JSON.parse(FULL);
+  input.version = '2.1.336';
+  input.context_window = { ...input.context_window, total_input_tokens: tokens, used_percentage: percent };
+  return JSON.stringify(input);
+};
+
+test('run on Claude Code 2.1.336 shows the fill against the window Claude Code compacts at', async (t) => {
+  // 300K sent as 30%: this session compacts at 1M, not at the 400K default the plugin works out.
+  const line = await contextLineOf(SHARE_SESSION(300_000, 30), { home: tempDir(t, 'ls-home-') });
+  assert.ok(line.startsWith('ctx ■■■■■□□□□□□□□□□□ 30%  300k/1.0M'), line);
+});
+
+test('run on Claude Code 2.1.336 keeps the worked-out window that gives the reported fill', async (t) => {
+  // 367K of 400K is 91.75%, sent as 92: 15 of the 16 cells.
+  const line = await contextLineOf(SHARE_SESSION(367_000, 92), { home: tempDir(t, 'ls-home-') });
+  assert.ok(line.startsWith('ctx ■■■■■■■■■■■■■■■□ 92%  367k/400k'), line);
 });
 
 test('main passes the auto-compact variable on to the status line', (t) => {
