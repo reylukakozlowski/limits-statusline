@@ -4,11 +4,16 @@
 // window is capped at the model's), https://code.claude.com/docs/en/settings-reference
 // (`modelSettings.<model>.autoCompactWindow` over the top-level key in one file; the file of
 // highest precedence decides; `autoCompactEnabled`), https://code.claude.com/docs/en/env-vars.
+// From Claude Code 2.1.336 the status line's `used_percentage` is `total_input_tokens` as a
+// percentage of the auto-compact window, of `context_window_size` when auto-compact is off, and
+// before it a percentage of `context_window_size`: https://code.claude.com/docs/en/statusline
+// (context window fields, read 2026-12-11), whose example sends 15,500 of 200,000 as a whole 8.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AUTO_WINDOW_TOKENS, canonicalModelId, compactWindowTokens, contextFill, isAtLeast, isNative1m, variableWindow,
+  AUTO_WINDOW_TOKENS, canonicalModelId, compactWindowTokens, contextFill, isAtLeast, isNative1m,
+  statusLineContextFill, variableWindow,
 } from '../../src/core/compact-window.mjs';
 
 const CURRENT = '2.1.334';
@@ -158,4 +163,73 @@ test('without a token count the fill comes from the reported percentage', () => 
   assert.deepEqual(contextFill(reported, 400_000), { usedTokens: 200_000, windowTokens: 400_000, percent: 50 });
   const empty = { usedTokens: null, windowTokens: 1_000_000, percent: null };
   assert.equal(contextFill(empty, 400_000), empty);
+});
+
+const SHARE_OF_COMPACT = '2.1.336';
+const statusFill = (reported, compactTokens) => statusLineContextFill(reported, compactTokens, SHARE_OF_COMPACT);
+
+test('before 2.1.336, and with no version known, the status line percentage counts against the model window', () => {
+  const reported = { usedTokens: 300_000, windowTokens: 1_000_000, percent: 30 };
+  assert.deepEqual(statusLineContextFill(reported, 400_000, '2.1.335'), { usedTokens: 300_000, windowTokens: 400_000, percent: 75 });
+  assert.deepEqual(statusLineContextFill(reported, 400_000, null), { usedTokens: 300_000, windowTokens: 400_000, percent: 75 });
+});
+
+test('from 2.1.336 a reported percentage the worked-out window gives keeps that window, to the token', () => {
+  // 367K of 400K is 91.75%, which Claude Code sends as a whole 92.
+  assert.deepEqual(statusFill({ usedTokens: 367_000, windowTokens: 1_000_000, percent: 92 }, 400_000),
+    { usedTokens: 367_000, windowTokens: 400_000, percent: 91.75 });
+});
+
+test('from 2.1.336 a reported percentage the worked-out window cannot give names the window Claude Code compacts at', () => {
+  // 300K sent as 30% is a 1M window: an account the 400K default has not reached yet.
+  assert.deepEqual(statusFill({ usedTokens: 300_000, windowTokens: 1_000_000, percent: 30 }, 400_000),
+    { usedTokens: 300_000, windowTokens: 1_000_000, percent: 30 });
+  // 150K sent as 50% is a 300K window, one that no file the plugin reads sets.
+  assert.deepEqual(statusFill({ usedTokens: 150_000, windowTokens: 1_000_000, percent: 50 }, 400_000),
+    { usedTokens: 150_000, windowTokens: 300_000, percent: 50 });
+});
+
+test('a worked-out window less than one point from the whole reported percentage is the same window', () => {
+  // 203,960 of 400K is 50.99%, which Claude Code may send as 50 or 51.
+  assert.deepEqual(statusFill({ usedTokens: 203_960, windowTokens: 1_000_000, percent: 50 }, 400_000),
+    { usedTokens: 203_960, windowTokens: 400_000, percent: 50.99 });
+});
+
+test('a worked-out window a whole point from the reported percentage is another window', () => {
+  // 204K of 400K is 51%; sent as 50 it is a window of 204K × 100 / 50 = 408K.
+  assert.deepEqual(statusFill({ usedTokens: 204_000, windowTokens: 1_000_000, percent: 50 }, 400_000),
+    { usedTokens: 204_000, windowTokens: 408_000, percent: 50 });
+});
+
+test('the window a reported percentage names is never larger than the model window', () => {
+  // 25K of 1M is 2.5%; sent as 2 it would name 1.25M, more than the model has.
+  assert.deepEqual(statusFill({ usedTokens: 25_000, windowTokens: 1_000_000, percent: 2 }, 400_000),
+    { usedTokens: 25_000, windowTokens: 1_000_000, percent: 2 });
+});
+
+test('from 2.1.336 a session past the worked-out window is measured against the window Claude Code raised', () => {
+  // 450K sent as 90% runs on a 500K window, not on the model's 1M.
+  assert.deepEqual(statusFill({ usedTokens: 450_000, windowTokens: 1_000_000, percent: 90 }, 400_000),
+    { usedTokens: 450_000, windowTokens: 500_000, percent: 90 });
+});
+
+test('from 2.1.336, before Claude Code sends a percentage, the fill is measured against the worked-out window', () => {
+  assert.deepEqual(statusFill({ usedTokens: 100_000, windowTokens: 1_000_000, percent: null }, 400_000),
+    { usedTokens: 100_000, windowTokens: 400_000, percent: 25 });
+});
+
+test('a reported 0% that the worked-out window cannot give names no window, and the worked-out one stays', () => {
+  // 1,500 of a 100K window is 1.5%; a 0 would put the window at infinity.
+  assert.deepEqual(statusFill({ usedTokens: 1_500, windowTokens: 1_000_000, percent: 0 }, 100_000),
+    { usedTokens: 1_500, windowTokens: 100_000, percent: 1.5 });
+});
+
+test('from 2.1.336 with no window worked out, the reported percentage names the window', () => {
+  assert.deepEqual(statusFill({ usedTokens: 150_000, windowTokens: null, percent: 50 }, null),
+    { usedTokens: 150_000, windowTokens: 300_000, percent: 50 });
+});
+
+test('from 2.1.336 without a token count the reported percentage is taken against the worked-out window', () => {
+  assert.deepEqual(statusFill({ usedTokens: null, windowTokens: 1_000_000, percent: 50 }, 400_000),
+    { usedTokens: 200_000, windowTokens: 400_000, percent: 50 });
 });
