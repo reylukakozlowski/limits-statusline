@@ -1,7 +1,7 @@
 // Status-line stdin JSON (https://code.claude.com/docs/en/statusline) → core Snapshot.
 // Every field is optional and type-checked: older Claude Code versions send fewer fields.
 
-import { contextFill } from '../core/compact-window.mjs';
+import { statusLineContextFill } from '../core/compact-window.mjs';
 import { EMPTY_LIMIT_HISTORY } from '../core/limit-history.mjs';
 import { cacheHitRatio } from '../core/metrics.mjs';
 import { prettyModelName } from '../core/model-name.mjs';
@@ -62,11 +62,11 @@ export function snapshotFromStatusInput(input, {
     effort: text(record(data.effort).level),
     fastMode: typeof data.fast_mode === 'boolean' ? data.fast_mode : null,
     linesChanged: linesChanged(cost),
-    context: contextFill({
+    context: statusLineContextFill({
       usedTokens: number(context.total_input_tokens),
       windowTokens: number(context.context_window_size),
       percent: number(context.used_percentage),
-    }, compactTokens),
+    }, compactTokens, text(data.version)),
     contextHistory: Array.isArray(contextHistory) ? contextHistory : [],
     limits: limitsFromStatusInput(data),
     limitHistory: { readings: limitHistory.readings, seenAtMs: limitHistory.seenAtMs, activity: limitHistory.activity ?? [] },

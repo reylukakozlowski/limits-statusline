@@ -1,12 +1,15 @@
 // The auto-compact window: how full the context gets before Claude Code compacts it. Since
-// Claude Code 2.1.334 a current model with a native 1M window compacts near 400K by default, while
-// the status line's `used_percentage` still counts against the full 1M. The context line measures
-// against the window the session works in, worked out the way Claude Code documents it:
+// Claude Code 2.1.334 a current model with a native 1M window compacts near 400K by default. The
+// context line measures against the window the session works in, worked out the way Claude Code
+// documents it:
 // https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction
 // https://code.claude.com/docs/en/settings-reference#autocompactwindow (read 2026-12-02).
-// Neither the status line's stdin nor anything else tells a status line this window, so the
-// terminal works it out from the variables and the settings files; the desktop band asks Claude
-// Code and uses this only when the engine does not answer.
+// The status line's stdin names no window. Before Claude Code 2.1.336 its `used_percentage` counts
+// against the model's whole window; from 2.1.336 against the auto-compact window, as a whole
+// percentage (https://code.claude.com/docs/en/statusline, context window fields, read 2026-12-11),
+// which tells the terminal whether the window it worked out is the one Claude Code compacts at.
+// The desktop band asks Claude Code for the window and works it out only when the engine does not
+// answer.
 
 import { numberOrNull, recordOf } from './values.mjs';
 
@@ -18,7 +21,11 @@ export const MIN_WINDOW_TOKENS = 100_000;
 const MAX_VARIABLE_TOKENS = 1_000_000;
 const NATIVE_1M_TOKENS = 1_000_000;
 const AUTO_400K_SINCE = Object.freeze([2, 1, 334]);
+const SHARE_OF_COMPACT_SINCE = Object.freeze([2, 1, 336]);
 const SUFFIXES_SINCE = Object.freeze([2, 1, 304]);
+// Claude Code sends the percentage whole and does not say how it rounds it, so a window that gives
+// a percentage less than one point from it gives the same whole percentage.
+const WHOLE_PERCENT_SLACK = 1;
 const SUFFIX_FACTOR = Object.freeze({ k: 1_000, m: 1_000_000 });
 const FULL_PERCENT = 100;
 
@@ -64,6 +71,38 @@ export function contextFill(reported, compactTokens) {
   const used = numberOrNull(usedTokens) ?? usedFromPercent(percent, windowTokens);
   if (used === null || used > compact) return reported;
   return { usedTokens: used, windowTokens: compact, percent: (used / compact) * FULL_PERCENT };
+}
+
+/**
+ * The context's fill from the status line's figures. From Claude Code 2.1.336 their percentage
+ * counts against the window Claude Code compacts at, so it settles that window: the worked-out one
+ * while it gives the same whole percentage (measured to the token then), else the one the
+ * percentage names, never larger than the model's. Before 2.1.336, with no version known, and
+ * until a percentage comes, as `contextFill`; a 0% names no window.
+ * @param {ContextFill} reported the status line's figures
+ * @param {number | null} compactTokens the window worked out (`compactWindowTokens`)
+ * @param {string | null} version Claude Code's
+ * @returns {ContextFill}
+ */
+export function statusLineContextFill(reported, compactTokens, version) {
+  if (!isAtLeast(version, SHARE_OF_COMPACT_SINCE)) return contextFill(reported, compactTokens);
+  const compact = positiveOrNull(compactTokens);
+  const percent = numberOrNull(reported.percent);
+  const used = numberOrNull(reported.usedTokens) ?? usedFromPercent(percent, compact);
+  if (used === null || percent === null) return contextFill(reported, compact);
+  const compactPercent = compact === null ? null : (used / compact) * FULL_PERCENT;
+  if (compactPercent !== null && Math.abs(compactPercent - percent) < WHOLE_PERCENT_SLACK) {
+    return { usedTokens: used, windowTokens: compact, percent: compactPercent };
+  }
+  if (percent <= 0) return contextFill(reported, compact);
+  const named = (used * FULL_PERCENT) / percent;
+  const modelWindow = positiveOrNull(reported.windowTokens);
+  return { usedTokens: used, windowTokens: modelWindow === null ? named : Math.min(named, modelWindow), percent };
+}
+
+function positiveOrNull(value) {
+  const number = numberOrNull(value);
+  return number !== null && number > 0 ? number : null;
 }
 
 function usedFromPercent(percent, windowTokens) {
