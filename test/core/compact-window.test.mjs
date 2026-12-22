@@ -25,6 +25,21 @@ test('auto is 400K on a current native 1M model from Claude Code 2.1.334', () =>
   assert.equal(window({}), 400_000);
 });
 
+// Claude Code 2.1.354 made Opus 5.6 and Sonnet 5.6 the defaults: native 1M models on `auto`, and a
+// window saved for the 5.5 of the family does not carry over to them, while `autoCompactWindow`
+// holds for every model (https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md, 2.1.354;
+// https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds, read 2026-12-22).
+test('Opus 5.6 and Sonnet 5.6 compact at 400K by default', () => {
+  assert.equal(window({ modelId: 'claude-opus-5-6', version: '2.1.354' }), 400_000);
+  assert.equal(window({ modelId: 'claude-sonnet-5-6', version: '2.1.354' }), 400_000);
+});
+
+test('a window saved for Opus 5.5 is not the window of Opus 5.6, one set for every model is', () => {
+  const opus56 = { modelId: 'claude-opus-5-6', version: '2.1.354' };
+  assert.equal(window({ ...opus56, settings: [{ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 700_000 } } }] }), 400_000);
+  assert.equal(window({ ...opus56, settings: [{ autoCompactWindow: 500_000 }] }), 500_000);
+});
+
 test('before 2.1.334, and with no version known, auto stays the model window', () => {
   assert.equal(window({ version: '2.1.333' }), 1_000_000);
   assert.equal(window({ version: null }), 1_000_000);

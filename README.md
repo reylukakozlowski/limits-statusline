@@ -330,9 +330,14 @@ With `CLAUDE_CONFIG_DIR` set, these folders live there instead of `~/.claude`.
   differs from the one worked out, the window shown comes from that whole percentage: at a low fill
   it is approximate (21K sent as 4% reads as `525k` of a 500K window) and it sharpens as the context
   fills.
+- **`ctx` counts to `400k` again after the move to Opus 5.6 or Sonnet 5.6** — `/autocompact` saves
+  the window for one model version, and Claude Code does not carry the one saved for Opus 5.5 or
+  Sonnet 5.5 over to 5.6 (its [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md),
+  2.1.354), so the session compacts near 400K and the bar says so. Run `/autocompact <size>` again
+  on the new model, or set `autoCompactWindow` in your `settings.json` for every model.
 - **No line for the weekly Fable limit** — Claude Code has a separate weekly limit for Fable
   models (its [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), 2.1.323),
-  but as of 2.1.334 it sends status lines and mods only the 5-hour and 7-day windows and a
+  but as of 2.1.354 it sends status lines and mods only the 5-hour and 7-day windows and a
   gateway's spend limit (the [status line page](https://code.claude.com/docs/en/statusline) lists
   no other), so the plugin cannot show it.
 - **`7d` shows `→ —` and `↗ —` after installing** — the 7-day pace needs 12 hours of readings.
