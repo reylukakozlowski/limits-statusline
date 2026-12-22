@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   afterClear, initialTracker, withCompactWindow, withContext, withEffort, withGit, withModelTime, withTurnUsage,
 } from '../../src/desktop/tracker.mjs';
@@ -22,6 +23,15 @@ test('initialTracker knows nothing yet', () => {
     effort: null, cache: { input: 0, creation: 0, read: 0 }, lastTurn: null, cacheTtl: null, history: [], modelTimeMs: 0, git: null,
     compact: null,
   });
+});
+
+// types/index.d.ts is what `claude plugin validate` and other mods read of the band's state; the
+// engine does not compare it with the values the band writes.
+test('the state contract declares every value the tracker keeps, and no other', () => {
+  const contract = readFileSync(new URL('../../types/index.d.ts', import.meta.url), 'utf8');
+  const [, body] = /export type LimitsTracker = \{\r?\n([\s\S]*?)\r?\n\}/.exec(contract);
+  const declared = [...body.matchAll(/^ {2}(\w+)\??:/gm)].map(([, name]) => name);
+  assert.deepEqual(declared.sort(), Object.keys(initialTracker()).sort());
 });
 
 test('withCompactWindow records the window and when it was asked for', () => {
