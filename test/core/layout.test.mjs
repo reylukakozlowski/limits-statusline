@@ -157,6 +157,30 @@ test('a header outside a repository shortens the project alone, and short names 
   assert.equal(headerAt(shortNames, 10), 'api | git main | ✦ Opus 5.5');
 });
 
+// Git takes these characters in a branch name, and they reorder what is drawn after them: a branch
+// could read as another one.
+test('the header draws no character that turns the direction of the text', () => {
+  const directionControls = [0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]
+    .map((code) => String.fromCodePoint(code)).join('');
+  const hostile = {
+    ...MOCKUP, project: `a${directionControls}pi`, modelName: `Opus${directionControls} 5.6`,
+    git: { isRepo: true, branch: `fix/${directionControls}niam`, isDirty: true },
+  };
+  assert.equal(headerAt(hostile, 120), 'api | git fix/niam* | ✦ Opus 5.6');
+  const onlyControls = { ...hostile, project: directionControls, git: { isRepo: true, branch: directionControls, isDirty: false } };
+  assert.equal(headerAt(onlyControls, 120), '— | git — | ✦ Opus 5.6');
+  const rightToLeft = { ...hostile, project: 'שלום' };
+  assert.ok(headerAt(rightToLeft, 120).startsWith('שלום | '), 'a name in a right-to-left script stays whole');
+});
+
+test('a name cut at an emoji loses the whole emoji, not half of it', () => {
+  const rockets = { ...MOCKUP, project: '🚀'.repeat(10), git: { isRepo: true, branch: `fix/${'🐛'.repeat(10)}`, isDirty: true } };
+  for (let columns = 1; columns <= 80; columns += 1) {
+    const header = headerAt(rockets, columns);
+    assert.ok(header.isWellFormed(), `${columns} columns: ${JSON.stringify(header)}`);
+  }
+});
+
 test('layout turns the whole limit red when the projection passes 100%', () => {
   // 52% after 2.5h of a 5h window → 20.8%/h → 104% at reset.
   const limits = { ...MOCKUP.limits, fiveHour: { percentUsed: 52, resetsAtMs: NOW + 9_000_000 } };
