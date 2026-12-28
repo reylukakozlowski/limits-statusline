@@ -4,8 +4,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { managedSettingsDir, mergeSettings, readSettingsFiles } from '../../src/terminal/settings-files.mjs';
+import { SETTINGS_MAX_BYTES, managedSettingsDir, mergeSettings, readSettingsFiles } from '../../src/terminal/settings-files.mjs';
 
 const MANAGED = '/etc/claude-code';
 
@@ -73,4 +75,25 @@ test('managed drop-ins merge over managed-settings.json in alphabetical order, h
 test('merging replaces scalars and lists and merges objects', () => {
   assert.deepEqual(mergeSettings({ a: 1, list: [1], obj: { x: 1, y: 1 } }, { a: 2, list: [2], obj: { y: 2 }, more: { z: 1 } }),
     { a: 2, list: [2], obj: { x: 1, y: 2 }, more: { z: 1 } });
+});
+
+/** The project's shared settings as read from a real folder that `prepare` fills. */
+function projectSettings(t, prepare) {
+  const projectDir = mkdtempSync(join(tmpdir(), 'ls-settings-'));
+  t.after(() => rmSync(projectDir, { recursive: true, force: true }));
+  mkdirSync(join(projectDir, '.claude'));
+  prepare(join(projectDir, '.claude', 'settings.json'));
+  return readSettingsFiles({ configDir: null, projectDir })[2];
+}
+
+// The project's files may be anyone's, and the status line reads them at every drawing.
+test('a settings file larger than any real one counts as empty', (t) => {
+  const settings = { autoCompactWindow: 200_000 };
+  const padded = (bytes) => JSON.stringify(settings).padEnd(bytes);
+  assert.deepEqual(projectSettings(t, (file) => writeFileSync(file, padded(SETTINGS_MAX_BYTES))), settings);
+  assert.deepEqual(projectSettings(t, (file) => writeFileSync(file, padded(SETTINGS_MAX_BYTES + 1))), {});
+});
+
+test('a settings file that is a link to a device is not read: it would never end', { skip: process.platform === 'win32' }, (t) => {
+  assert.deepEqual(projectSettings(t, (file) => symlinkSync('/dev/zero', file)), {});
 });
