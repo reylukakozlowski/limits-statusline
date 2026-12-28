@@ -1,13 +1,17 @@
 // The Claude Code settings files that can set the auto-compact window, read for the status line,
 // highest precedence first: managed, project local, project, user
 // (https://code.claude.com/docs/en/settings#settings-precedence, read 2026-12-02). Only the keys
-// core/compact-window.mjs looks at matter; a file that is missing or not JSON counts as empty.
-// Managed settings that come from MDM, the Windows registry or the claude.ai console are not
-// files, so the status line cannot see them.
+// core/compact-window.mjs looks at matter; a file that is missing, not JSON, too large or no
+// regular file counts as empty. Managed settings that come from MDM, the Windows registry or the
+// claude.ai console are not files, so the status line cannot see them.
 
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { recordOf, textOrNull } from '../core/values.mjs';
+import { readSmallFile } from './small-file.mjs';
+
+/** Far above any settings file; a larger one counts as empty. */
+export const SETTINGS_MAX_BYTES = 1024 * 1024;
 
 /**
  * The folder of `managed-settings.json` and `managed-settings.d/` on each system
@@ -27,7 +31,7 @@ export function managedSettingsDir(platform) {
  */
 export function readSettingsFiles({
   configDir, projectDir, platform = process.platform,
-  readFile = (path) => fs.readFileSync(path, 'utf8'), listDir = (path) => fs.readdirSync(path),
+  readFile = (path) => readSmallFile(path, SETTINGS_MAX_BYTES), listDir = (path) => fs.readdirSync(path),
 }) {
   const read = (path) => readJson(path, readFile);
   const project = textOrNull(projectDir);

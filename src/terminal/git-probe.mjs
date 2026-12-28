@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { dirname } from 'node:path';
 import { dotGitPaths, gitDirFromFile, gitFromHead } from '../core/git-head.mjs';
 import { GIT_STATUS_ARGS, NOT_A_REPO, parseGitStatus } from '../core/git-status.mjs';
+import { readSmallFile } from './small-file.mjs';
 
 export const GIT_TIMEOUT_MS = 1000;
 // `core.fsmonitor` names a program that `git status` starts, and a repository's own configuration
@@ -16,8 +17,7 @@ const NO_FILE_MONITOR = Object.freeze(['-c', 'core.fsmonitor=false']);
 // runs in the project's folder, where a git.exe may be anyone's. So git is started in Node's own
 // folder and is told the project's with `-C`.
 const START_FOLDER = dirname(process.execPath);
-// A HEAD or a worktree's `.git` file is one short line. Anything else under that name (a pipe or
-// a device, which would never finish reading, or a large file) is not read.
+// A HEAD or a worktree's `.git` file is one short line; anything else under that name is not read.
 export const HEAD_MAX_BYTES = 4096;
 
 /**
@@ -54,8 +54,7 @@ function gitFromFolder(cwd, files) {
 function readHead(dotGit, files) {
   const read = (path) => {
     try {
-      const stat = files.statSync(path);
-      return stat.isFile() && stat.size <= HEAD_MAX_BYTES ? files.readFileSync(path, 'utf8') : null;
+      return readSmallFile(path, HEAD_MAX_BYTES, files);
     } catch {
       return null;
     }
