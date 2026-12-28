@@ -215,8 +215,10 @@ Its data folder is `~/.claude/plugins/data/limits-statusline-<source>/`: `-synce
 it from the directory, `-sealoop` when you added it from GitHub.
 
 - **Status line** (terminal): reads the JSON Claude Code passes on stdin, runs
-  `git --no-optional-locks status --porcelain=v2 --branch --untracked-files=no` in the working
-  folder (`--no-optional-locks`, so it never takes git's index lock) with a 1-second time limit,
+  `git -c core.fsmonitor=false --no-optional-locks status --porcelain=v2 --branch --untracked-files=no`
+  in the working folder (`core.fsmonitor=false`, so git starts no file monitor that a repository's
+  own configuration names; `--no-optional-locks`, so it never takes git's index lock) with a
+  1-second time limit,
   and keeps a small context history per session, the fill percentages only, in the data folder's
   `history/` (pruned after 7 days). Where git gives no answer, it reads the branch from the
   repository's `.git/HEAD`, as the band does. To know the auto-compact window, it reads the

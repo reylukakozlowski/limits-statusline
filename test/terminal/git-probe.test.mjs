@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +14,7 @@ test('probeGit asks git about the given folder and parses the answer', () => {
   };
   assert.deepEqual(probeGit('/repo', { spawn }), { isRepo: true, branch: 'develop', isDirty: false });
   assert.equal(calls[0].cmd, 'git');
-  assert.deepEqual(calls[0].args.slice(0, 3), ['-C', '/repo', '--no-optional-locks']);
+  assert.deepEqual(calls[0].args.slice(0, 5), ['-C', '/repo', '-c', 'core.fsmonitor=false', '--no-optional-locks']);
   assert.equal(calls[0].options.timeout, 1000);
   // The lock is an argument, so git gets the status line's environment as it is.
   assert.equal(calls[0].options.env, undefined);
@@ -103,4 +103,18 @@ test('probeGit tells a plain folder from a fresh repository with real git', (t) 
   assert.equal(probeGit(dir).isRepo, false);
   spawnSync('git', ['init', '-q', '-b', 'trunk', dir]);
   assert.deepEqual(probeGit(dir), { isRepo: true, branch: 'trunk', isDirty: false });
+});
+
+// A repository's own configuration can name a program for `git status` to start (core.fsmonitor),
+// and an unpacked archive brings its `.git/config` along: drawing the branch must not start it.
+test('a file monitor named in the repository configuration is not started', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-git-config-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const started = join(dir, 'started.txt');
+  spawnSync('git', ['init', '-q', '-b', 'trunk', dir]);
+  spawnSync('git', ['-C', dir, 'config', 'core.fsmonitor', 'echo started >started.txt; false']);
+  assert.deepEqual(probeGit(dir), { isRepo: true, branch: 'trunk', isDirty: false });
+  assert.equal(existsSync(started), false, 'the status line started it');
+  spawnSync('git', ['-C', dir, 'status']);
+  assert.equal(existsSync(started), true, 'a plain git status starts it, so the check above means something');
 });
