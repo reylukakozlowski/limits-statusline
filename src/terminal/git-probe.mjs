@@ -7,6 +7,10 @@ import { dotGitPaths, gitDirFromFile, gitFromHead } from '../core/git-head.mjs';
 import { GIT_STATUS_ARGS, NOT_A_REPO, parseGitStatus } from '../core/git-status.mjs';
 
 export const GIT_TIMEOUT_MS = 1000;
+// `core.fsmonitor` names a program that `git status` starts, and a repository's own configuration
+// can set it: an unpacked archive would run its program at every drawing. Off, git looks at the
+// files itself (https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor).
+const NO_FILE_MONITOR = Object.freeze(['-c', 'core.fsmonitor=false']);
 // A HEAD or a worktree's `.git` file is one short line. Anything else under that name (a pipe or
 // a device, which would never finish reading, or a large file) is not read.
 export const HEAD_MAX_BYTES = 4096;
@@ -19,7 +23,7 @@ export const HEAD_MAX_BYTES = 4096;
  */
 export function probeGit(cwd, { spawn = spawnSync, timeoutMs = GIT_TIMEOUT_MS, files = fs } = {}) {
   if (typeof cwd !== 'string' || cwd === '') return null;
-  const result = spawn('git', ['-C', cwd, ...GIT_STATUS_ARGS], {
+  const result = spawn('git', ['-C', cwd, ...NO_FILE_MONITOR, ...GIT_STATUS_ARGS], {
     encoding: 'utf8',
     timeout: timeoutMs,
     windowsHide: true,
