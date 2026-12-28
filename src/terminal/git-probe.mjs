@@ -3,6 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { dirname } from 'node:path';
 import { dotGitPaths, gitDirFromFile, gitFromHead } from '../core/git-head.mjs';
 import { GIT_STATUS_ARGS, NOT_A_REPO, parseGitStatus } from '../core/git-status.mjs';
 
@@ -11,12 +12,16 @@ export const GIT_TIMEOUT_MS = 1000;
 // can set it: an unpacked archive would run its program at every drawing. Off, git looks at the
 // files itself (https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor).
 const NO_FILE_MONITOR = Object.freeze(['-c', 'core.fsmonitor=false']);
+// Windows looks for `git` in the folder a program is started in before PATH, and the status line
+// runs in the project's folder, where a git.exe may be anyone's. So git is started in Node's own
+// folder and is told the project's with `-C`.
+const START_FOLDER = dirname(process.execPath);
 // A HEAD or a worktree's `.git` file is one short line. Anything else under that name (a pipe or
 // a device, which would never finish reading, or a large file) is not read.
 export const HEAD_MAX_BYTES = 4096;
 
 /**
- * @param {string | null} cwd
+ * @param {string | null} cwd an absolute folder
  * @param {{ spawn?: typeof spawnSync, timeoutMs?: number,
  *           files?: Pick<typeof fs, 'existsSync' | 'statSync' | 'readFileSync'> }} [options]
  * @returns {import('../core/git-status.mjs').GitState | null} null without a folder to ask about
@@ -24,6 +29,7 @@ export const HEAD_MAX_BYTES = 4096;
 export function probeGit(cwd, { spawn = spawnSync, timeoutMs = GIT_TIMEOUT_MS, files = fs } = {}) {
   if (typeof cwd !== 'string' || cwd === '') return null;
   const result = spawn('git', ['-C', cwd, ...NO_FILE_MONITOR, ...GIT_STATUS_ARGS], {
+    cwd: START_FOLDER,
     encoding: 'utf8',
     timeout: timeoutMs,
     windowsHide: true,
