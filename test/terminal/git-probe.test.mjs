@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { HEAD_MAX_BYTES, probeGit } from '../../src/terminal/git-probe.mjs';
 
@@ -18,6 +18,7 @@ test('probeGit asks git about the given folder and parses the answer', () => {
   assert.equal(calls[0].options.timeout, 1000);
   // The lock is an argument, so git gets the status line's environment as it is.
   assert.equal(calls[0].options.env, undefined);
+  assert.equal(calls[0].options.cwd, dirname(process.execPath));
 });
 
 /** A disk of `entries` (path → text, or null for a folder) for probeGit to look at. */
@@ -117,4 +118,23 @@ test('a file monitor named in the repository configuration is not started', (t) 
   assert.equal(existsSync(started), false, 'the status line started it');
   spawnSync('git', ['-C', dir, 'status']);
   assert.equal(existsSync(started), true, 'a plain git status starts it, so the check above means something');
+});
+
+// Windows looks for a program in the current folder before PATH, and the status line runs in the
+// project's folder. NoDefaultCurrentDirectoryInExePath turns that off, and Claude Code 2.1.358
+// sets it for the commands Claude runs; the status line must be safe without it.
+test('a git.exe in the project folder is not the git that is asked', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-git-planted-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  spawnSync('git', ['init', '-q', '-b', 'trunk', dir]);
+  writeFileSync(join(dir, 'tracked.txt'), 'new\n');
+  spawnSync('git', ['-C', dir, 'add', 'tracked.txt']);
+  copyFileSync(join(process.env.SystemRoot, 'System32', 'whoami.exe'), join(dir, 'git.exe'));
+  const env = Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => name.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
+  const probe = new URL('../../src/terminal/git-probe.mjs', import.meta.url).href;
+  const script = `import { probeGit } from ${JSON.stringify(probe)}; console.log(JSON.stringify(probeGit(process.cwd())));`;
+  const { stdout } = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { cwd: dir, env, encoding: 'utf8' });
+  // Only the real git tells of the added file; the planted program gives no answer.
+  assert.deepEqual(JSON.parse(stdout), { isRepo: true, branch: 'trunk', isDirty: true });
 });
