@@ -8,6 +8,11 @@ import { TONE } from './thresholds.mjs';
 
 const ELLIPSIS = '…';
 const SHORTEST_NAME = 8; // a branch or project is cut no shorter than this, the ellipsis included
+// Unicode's Bidi_Control characters (https://www.unicode.org/reports/tr9/#Directional_Formatting_Characters).
+// They draw nothing themselves and reorder what follows, so a branch could read as another one.
+const DIRECTION_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// Half of a character that takes two UTF-16 units (an emoji), left where a name was cut.
+const HALF_CHARACTER = /^[\udc00-\udfff]|[\ud800-\udbff]$/g;
 
 /**
  * @param {{ project: string | null, git: import('./git-status.mjs').GitState | null, modelName: string | null }} snapshot
@@ -20,14 +25,20 @@ export function headerLine({ project, git, modelName }, width) {
     separator(' | '),
     gitSegment(git, branch),
     separator(' | '),
-    segment(`✦ ${modelName ?? DASH}`, TONE.model),
+    segment(`✦ ${shownName(modelName)}`, TONE.model),
   ];
-  const names = { project: project ?? DASH, branch: git?.branch ?? DASH };
+  const names = { project: shownName(project), branch: shownName(git?.branch) };
   const excess = () => (width === null ? 0 : lineText(draw(names.project, names.branch)).length - width);
-  if (git?.isRepo) names.branch = shortened(names.branch, excess(), (text, length) => `${ELLIPSIS}${text.slice(-length)}`);
-  names.project = shortened(names.project, excess(), (text, length) => `${text.slice(0, length)}${ELLIPSIS}`);
+  if (git?.isRepo) names.branch = shortened(names.branch, excess(), (text, length) => `${ELLIPSIS}${whole(text.slice(-length))}`);
+  names.project = shortened(names.project, excess(), (text, length) => `${whole(text.slice(0, length))}${ELLIPSIS}`);
   return draw(names.project, names.branch);
 }
+
+/** A name from outside as the header draws it, a dash when it has nothing to draw. */
+const shownName = (name) => (name ?? '').replace(DIRECTION_CONTROLS, '') || DASH;
+
+/** A cut name without the half of a character at the cut. */
+const whole = (cutName) => cutName.replace(HALF_CHARACTER, '');
 
 /** `text` shorter by `excess` characters, as far as SHORTEST_NAME allows; `cut` keeps `length` of it. */
 function shortened(text, excess, cut) {
