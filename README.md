@@ -306,6 +306,12 @@ With `CLAUDE_CONFIG_DIR` set, these folders live there instead of `~/.claude`.
 - **The terminal shows nothing** — run `/limits-statusline:setup` and check that `node --version`
   prints 20 or higher. Claude Code runs the command through `sh` on macOS and Linux, and through
   Git Bash or PowerShell on Windows; its paths use forward slashes, which all of them read.
+- **The desktop band is gone after you stopped a message right after sending it** — a fault of the
+  desktop app, present in Claude Desktop 20.3155.1 and reported as
+  [claude-code#119828](https://github.com/anthropics/claude-code/issues/119828): its window takes
+  the session for ended although it runs on, and hides what plugins draw above the prompt in it.
+  The plugin still sends the band, so it cannot bring it back. Reload the window (**View → Reload**
+  in the app's menu) or restart the app.
 - **macOS asks to install the command line developer tools** — until they are installed,
   macOS's own `git` is only a stand-in that asks for them each time it runs, and the plugin runs
   `git status` to show the branch. Install them from that dialog or with `xcode-select --install`;
